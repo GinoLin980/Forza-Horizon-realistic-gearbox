@@ -106,6 +106,11 @@ pub enum Health {
     DriverMissing,
     /// The driver is there, but not the joystick or gamepad.
     DeviceMissing,
+    /// Works, but the game sees the real gamepad next to the virtual one and may
+    /// listen to both. Either HidHide is missing, or it did not obey.
+    PadVisible {
+        installed: bool,
+    },
     /// Another program feeds this joystick. We never take it away.
     DeviceBusy {
         owner: Option<ProcessInfo>,
@@ -119,6 +124,13 @@ pub enum Health {
     Error(String),
 }
 
+impl Health {
+    /// Whether a shift would arrive.
+    pub fn can_press(&self) -> bool {
+        matches!(self, Self::Ready | Self::PadVisible { .. })
+    }
+}
+
 impl fmt::Display for Health {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -126,6 +138,7 @@ impl fmt::Display for Health {
             Self::Ready => f.write_str("ready"),
             Self::DriverMissing => f.write_str("driver not installed"),
             Self::DeviceMissing => f.write_str("device not found"),
+            Self::PadVisible { .. } => f.write_str("the real gamepad is not hidden"),
             Self::DeviceBusy { owner: Some(p) } => {
                 write!(f, "device used by {} (process {})", p.name, p.pid)
             }

@@ -2,6 +2,7 @@ use super::helper::{HelperCommand, start_helper};
 use super::{firewall_state, loopback_status};
 use crate::game::Title;
 use crate::net::{PortProblem, validate_port};
+use crate::reflect::ReflectError;
 use crate::sys::{ElevateError, process};
 use std::fmt;
 use std::sync::{Mutex, PoisonError};
@@ -51,6 +52,8 @@ pub enum FixError {
     Timeout,
     /// Everything seemed to work, but looking again shows no change.
     NotApplied,
+    /// The driver of [`Fix::StartReflect`] did not start, or has stopped.
+    Reflect(ReflectError),
     System(String),
 }
 
@@ -64,6 +67,7 @@ impl fmt::Display for FixError {
             Self::HelperFailed(code) => write!(f, "the repair failed with code {code}"),
             Self::Timeout => f.write_str("the repair did not finish"),
             Self::NotApplied => f.write_str("the repair had no effect"),
+            Self::Reflect(error) => error.fmt(f),
             Self::System(text) => f.write_str(text),
         }
     }
@@ -130,10 +134,13 @@ fn run(command: HelperCommand) -> Result<(), FixError> {
     }
 }
 
+/// Tells the new copy that the old one is still on its way out.
+pub const RELAUNCH_FLAG: &str = "--relaunched";
+
 /// Starts another copy of this program with administrator rights, needed if the
 /// game has them. The caller must then quit to make room for it.
 pub fn relaunch_as_admin() -> Result<(), FixError> {
-    match process::run_elevated(&[], true) {
+    match process::run_elevated(&[RELAUNCH_FLAG.into()], true) {
         Ok(_) => Ok(()),
         Err(ElevateError::Cancelled) => Err(FixError::Cancelled),
         Err(ElevateError::Unsupported) => Err(FixError::Unsupported),

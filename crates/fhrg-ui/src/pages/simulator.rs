@@ -1,11 +1,9 @@
 use crate::shell::{Page, Shell};
 use crate::theme;
-use crate::widgets::{Look, button, heading, help, page_title};
+use crate::widgets::{Look, RING, button, heading, help, list_row, page_title, radio_group};
 use fhrg_runtime::{Command, DemoChoice, demo_scenarios, demo_vehicles};
-use gpui::{
-    AnyElement, Context, Div, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::*, px,
-};
+use gpui::{AnyElement, Context, Div, IntoElement, ParentElement, SharedString, Styled, div};
+use gpui_component::scroll::ScrollableElement as _;
 
 pub fn render(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let lang = shell.lang();
@@ -42,7 +40,7 @@ pub fn render(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .child(help(w.sim_intro))
                         .child(help(w.sim_ends)),
                 )
-                .child(buttons(shell, cx)),
+                .child(start(shell, cx)),
         )
         .child(
             div()
@@ -56,33 +54,16 @@ pub fn render(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn buttons(shell: &Shell, cx: &mut Context<Shell>) -> Div {
-    let w = shell.lang().words();
-    let start = button(
+fn start(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
+    button(
         "start",
-        w.start,
+        shell.lang().words().start,
         Look::Primary,
         cx.listener(|this, _, _, cx| {
             this.send(Command::StartDemo(this.demo));
             this.go(Page::Drive, cx);
         }),
-    );
-    let running = shell.s.demo.is_some();
-    div()
-        .flex_none()
-        .flex()
-        .gap_2()
-        .when(running, |d| {
-            d.child(button(
-                "stop",
-                w.stop,
-                Look::Plain,
-                cx.listener(|this, _, _, _| {
-                    this.send(Command::StopDemo);
-                }),
-            ))
-        })
-        .child(start)
+    )
 }
 
 fn list(
@@ -93,39 +74,26 @@ fn list(
     cx: &mut Context<Shell>,
 ) -> Div {
     let rows = items.into_iter().enumerate().map(|(i, (name, choice))| {
-        let selected = choice == shell.demo;
-        let name = SharedString::from(name);
-        div()
-            .id((id, i))
-            .role(Role::RadioButton)
-            .aria_label(name.clone())
-            .aria_selected(selected)
-            .tab_index(0)
-            .px_3()
-            .py(px(6.))
-            .rounded(theme::RADIUS)
-            .border_1()
-            .border_color(gpui::transparent_black())
-            .focus_visible(|s| s.border_color(theme::accent()))
-            .cursor_pointer()
-            .map(|d| match selected {
-                true => d.bg(theme::text()).text_color(theme::on_accent()),
-                false => d.hover(|s| s.bg(theme::raised())),
-            })
-            .on_click(cx.listener(move |this, _, _, cx| {
+        list_row(
+            (id, i),
+            name,
+            choice == shell.demo,
+            cx.listener(move |this, _, _, cx| {
                 this.demo = choice;
                 cx.notify();
-            }))
-            .child(name)
+            }),
+        )
     });
     let rows = rows.collect::<Vec<_>>();
     div().flex_1().min_w_0().min_h_0().flex().flex_col().gap_2().child(heading(title)).child(
-        div()
-            .id(SharedString::from(format!("{id}-list")))
+        radio_group(SharedString::from(format!("{id}-list")), title)
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
-            .p_1()
+            .overflow_y_scrollbar()
+            .id(id)
+            .p(RING)
+            // Beside the scroll bar.
+            .pr_4()
             .rounded(theme::RADIUS)
             .bg(theme::deep())
             .children(rows),

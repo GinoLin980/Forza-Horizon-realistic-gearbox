@@ -16,6 +16,7 @@ $graphics = [System.Drawing.Graphics]::FromImage($picture)
 $graphics.CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
 $picture.Save("$PWD/$Out/screen.png")
 Get-Content "$Out/log.txt"
+if (Select-String -Quiet 'failed to load font.*"Barlow' "$Out/log.txt") { throw 'A font of ours is missing' }
 
 $app.Refresh()
 if ($app.HasExited) { throw "The app ended with code $($app.ExitCode)" }

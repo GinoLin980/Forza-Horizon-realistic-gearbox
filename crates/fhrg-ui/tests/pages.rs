@@ -19,7 +19,7 @@ fn drive(demo: Option<DemoChoice>, dir: &Path) -> Vec<Snapshot> {
     let seconds = std::env::var("FHRG_WARM_UP").ok().and_then(|s| s.parse().ok()).unwrap_or(3.0);
     let seconds = if demo.is_some() { seconds } else { 0.6 };
     let (tx, rx) = mpsc::channel();
-    let options = Options { dir: Some(dir.to_owned()), demo };
+    let options = Options { dir: Some(dir.to_owned()), demo, ..Options::default() };
     let runtime = Runtime::start(options, move |s| drop(tx.send(s))).unwrap();
     let end = Instant::now() + Duration::from_secs_f32(seconds);
     let mut all = Vec::new();

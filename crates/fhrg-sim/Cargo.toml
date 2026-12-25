@@ -12,6 +12,9 @@ workspace = true
 [dependencies]
 fhrg-core.workspace = true
 fhrg-telemetry.workspace = true
+flate2 = "1"
+serde.workspace = true
+serde_json.workspace = true
 
 [[bin]]
 name = "fhrg-bench"

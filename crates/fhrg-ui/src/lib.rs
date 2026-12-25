@@ -7,7 +7,7 @@
 mod chart;
 mod pages;
 mod shell;
-mod system;
+pub mod system;
 pub mod text;
 mod theme;
 mod widgets;

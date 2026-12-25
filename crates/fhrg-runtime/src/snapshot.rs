@@ -3,9 +3,9 @@ use fhrg_core::{CarKey, Reason, ShiftMap, Status};
 use fhrg_platform::doctor::{Finding, Fix, FixError};
 use fhrg_platform::game::{Gate, Title};
 use fhrg_platform::net::BindError;
-use fhrg_platform::output::Health;
+use fhrg_platform::output::{Health, OutputError};
 use fhrg_telemetry::Drivetrain;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -56,7 +56,17 @@ pub struct Link {
     pub packets: u64,
     pub sender: Option<IpAddr>,
     /// Requests to forward packets that cannot be fulfilled.
-    pub forward_error: Option<String>,
+    pub forward_error: Option<ForwardError>,
+}
+
+/// Why no packets are passed on to other programs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ForwardError {
+    /// This program listens there itself.
+    OurOwnAddress(SocketAddr),
+    /// Port 0, or one that belongs to the game.
+    BadTarget(SocketAddr),
+    System(String),
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -142,7 +152,7 @@ pub struct OutputView {
     pub health: Health,
     /// Why keys are not sent at the moment. `Open` if they are.
     pub gate: Gate,
-    pub last_error: Option<Arc<str>>,
+    pub last_error: Option<OutputError>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -176,13 +186,19 @@ pub struct Notice {
 pub enum NoticeKind {
     Fixed(Fix),
     FixFailed(Fix, FixError),
-    /// The settings or the garage could not be read. The file was put aside.
-    FileSetAside(PathBuf),
+    /// The settings or the garage could not be read. The files were put aside.
+    FilesSetAside(Vec<PathBuf>),
     SaveFailed(String),
     RecordingSaved(PathBuf),
     RecordingFailed(String),
     TestSent,
-    TestFailed(String),
+    TestFailed(OutputError),
+    /// Nothing was pressed, for this reason.
+    TestBlocked(Gate),
+    /// The output has changed in the meantime.
+    TestDropped,
+    /// The driver of the reflect helper looks at one port only.
+    ReflectStopped,
     UpToDate,
     UpdateCheckFailed,
 }

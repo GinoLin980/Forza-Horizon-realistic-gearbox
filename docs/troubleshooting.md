@@ -87,6 +87,14 @@ The game sees one virtual pad: a copy of yours with the shift button mixed in.
 1. Install [ViGEmBus](https://github.com/nefarius/ViGEmBus/releases) and
    [HidHide](https://github.com/nefarius/HidHide/releases), then restart the PC.
 2. Choose *Virtual gamepad* on the Shift output page.
+3. The two buttons there must be the ones that shift in the game: `B` and `X`
+   unless you have changed them.
+4. If the game ran already, reconnect the gamepad. Programs keep the gamepads
+   they have opened, even if those are hidden afterwards.
+
+If the app says that the game sees two gamepads, HidHide is missing or does not
+answer. Close *HidHide Configuration Client*, it lets nobody else in while it is
+open.
 
 The rumble motors in the triggers do not work this way. While the app runs, the
 real pad is hidden from the game. It is shown again when the app closes. If the
@@ -117,7 +125,8 @@ page.
 If it still feels wrong, press *Start recording* on the Connection page, drive
 until it happens, and attach the file to an
 [issue](https://github.com/GinoLin980/Forza-Horizon-realistic-gearbox/issues). It contains
-telemetry only, and the situation can be replayed from it.
+the telemetry, the shift settings and what was learned about your cars, nothing
+about you or your PC. The situation can be replayed from it.
 
 ## Where are my settings?
 

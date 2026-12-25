@@ -1,10 +1,12 @@
 //! Colours, type and spacing. Nothing else in this crate names a colour.
 //!
 //! British racing green, cream lettering and signal yellow: the paintwork, dial
-//! and marker colours of the cars this program is about. Yellow always means
-//! "where you are now", red always means the limiter or an error.
+//! and marker colours of the cars this program is about. Yellow is for the one
+//! place to look at: where the car is now, what is chosen, what to do next. Red
+//! always means the limiter or an error.
 
 use gpui::{App, Font, FontFallbacks, FontWeight, Hsla, Pixels, Rgba, SharedString, px, rgb};
+use gpui_component::scroll::ScrollbarMode;
 use gpui_component::{Theme, ThemeMode};
 use std::borrow::Cow;
 
@@ -34,6 +36,11 @@ pub fn quiet() -> Rgba {
 pub fn text() -> Rgba {
     rgb(0xf3e9cf)
 }
+/// Sentences that explain something.
+pub fn text_soft() -> Rgba {
+    rgb(0xd3d0b8)
+}
+/// Units, axes and other things that are only looked up.
 pub fn text_muted() -> Rgba {
     rgb(0xa9bba8)
 }
@@ -57,6 +64,7 @@ pub fn faded(color: Rgba, alpha: f32) -> Hsla {
 
 // Type sizes
 pub const SMALL: Pixels = px(13.);
+pub const NOTE: Pixels = px(14.);
 pub const BODY: Pixels = px(15.);
 pub const TITLE: Pixels = px(18.);
 pub const PAGE_TITLE: Pixels = px(28.);
@@ -69,9 +77,9 @@ pub fn body_font() -> Font {
     with_fallbacks("Barlow", FontWeight::NORMAL)
 }
 
-/// Condensed, for headings and figures.
+/// Barlow Condensed, for headings and figures. See the README of the fonts.
 pub fn display_font() -> Font {
-    with_fallbacks("Barlow Condensed", FontWeight::SEMIBOLD)
+    with_fallbacks("Barlow Gauge", FontWeight::SEMIBOLD)
 }
 
 fn with_fallbacks(family: &'static str, weight: FontWeight) -> Font {
@@ -89,8 +97,8 @@ pub fn init(cx: &mut App) -> anyhow::Result<()> {
         Cow::Borrowed(include_bytes!("../assets/fonts/Barlow-Regular.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/Barlow-Medium.ttf")),
         Cow::Borrowed(include_bytes!("../assets/fonts/Barlow-SemiBold.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/BarlowCondensed-Medium.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/BarlowCondensed-SemiBold.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/BarlowGauge-Medium.ttf")),
+        Cow::Borrowed(include_bytes!("../assets/fonts/BarlowGauge-SemiBold.ttf")),
     ])?;
     gpui_component::init(cx);
     Theme::change(ThemeMode::Dark, None, cx);
@@ -116,6 +124,8 @@ pub fn init(cx: &mut App) -> anyhow::Result<()> {
         t.mono_font_family = SharedString::from("Barlow");
         t.font_size = BODY;
         t.radius = RADIUS;
+        // Otherwise nothing tells that a page goes on below.
+        t.scrollbar_mode = ScrollbarMode::Always;
     });
     Ok(())
 }

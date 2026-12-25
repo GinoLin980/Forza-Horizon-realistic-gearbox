@@ -39,11 +39,11 @@ pub fn render(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         div()
             .flex()
             .gap_8()
-            .child(section(w.language).child(segmented("language", languages.into())))
-            .child(section(w.units).child(segmented("units", units.into())))
+            .child(section(w.language).child(segmented("language", w.language, languages.into())))
+            .child(section(w.units).child(segmented("units", w.units, units.into())))
             .into_any_element(),
         section(w.hotkeys)
-            .max_w(px(420.))
+            .max_w(px(480.))
             .child(help(w.hotkeys_help))
             .children(slots)
             .into_any_element(),
@@ -64,14 +64,17 @@ pub fn render(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .child(switch(
-                        "updates",
-                        w.updates,
-                        set.check_for_updates,
-                        cx.processor(|this: &mut Shell, on, _, cx| {
-                            this.configure(cx, |s| s.check_for_updates = on);
-                        }),
-                    ))
+                    .child(
+                        switch(
+                            "updates",
+                            w.updates,
+                            set.check_for_updates,
+                            cx.processor(|this: &mut Shell, on, _, cx| {
+                                this.configure(cx, |s| s.check_for_updates = on);
+                            }),
+                        )
+                        .self_center(),
+                    )
                     .child(button(
                         "check-now",
                         w.check_now,

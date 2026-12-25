@@ -117,7 +117,7 @@ cargo run -p fhrg-sim -- run truck climb
 cargo run -p fhrg-sim -- run supercar track --mode sport --csv track.csv
 cargo run -p fhrg-sim -- matrix                 # every car, every situation
 cargo run -p fhrg-sim -- udp sedan city         # feeds the app without the game
-cargo run -p fhrg-sim -- replay drive.fhrec     # a recording from the app
+cargo run -p fhrg-sim -- replay drive.fhrec.gz  # a recording from the app
 ```
 
 `cargo test -p fhrg-sim` asserts the result for the whole fleet, from a

@@ -1,45 +1,94 @@
-use crate::chart::{Anchor, Axis, Plot, number};
+use crate::chart::{Anchor, Axis, Plot, RevStrip, number};
 use crate::shell::{Page, Shell};
 use crate::theme;
-use crate::widgets::{Choice, Look, button, heading, help, meter, segmented};
+use crate::widgets::{
+    Choice, Look, RING, button, heading, help, meter, page_title, section, segmented,
+};
 use fhrg_runtime::{CarView, DriveMode, Gate, GearView, MAX_GEARS, Phase, ShiftBy, ShiftMap};
 use gpui::{
     AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, Rgba, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::*, px, relative,
 };
+use gpui_component::scroll::ScrollableElement as _;
 
 pub fn render(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let s = &shell.s;
+    if s.car.is_none() && s.link.packets == 0 && s.demo.is_none() {
+        return welcome(shell, cx).into_any_element();
+    }
+    let dials = div()
+        .id("dials")
+        .flex_none()
+        .w(px(272.) + RING)
+        .h_full()
+        .overflow_y_scrollbar()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .p(RING)
+        .child(gear(shell))
+        .child(modes(shell, cx))
+        .child(pedals(shell));
+    let columns = div().flex_1().min_h_0().flex().gap_6().child(dials).child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap_5()
+            .child(chart(shell, cx))
+            .child(shifts(shell)),
+    );
     div()
         .size_full()
         .p_6()
         .flex()
-        .gap_6()
-        .child(
-            div()
-                .id("dials")
-                .flex_none()
-                .w(px(266.))
-                .h_full()
-                .overflow_y_scroll()
-                .flex()
-                .flex_col()
-                .gap_4()
-                .child(gear(shell))
-                .child(modes(shell, cx))
-                .child(pedals(shell)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .h_full()
-                .flex()
-                .flex_col()
-                .gap_5()
-                .child(chart(shell, cx))
-                .child(shifts(shell)),
-        )
+        .flex_col()
+        .gap_4()
+        // In line with the column below, which has room for focus rings.
+        .children(revs(shell).map(|r| div().pl(RING).child(r.render())))
+        .child(columns)
         .into_any_element()
+}
+
+/// Where the engine is between the last gear and the next one.
+fn revs(shell: &Shell) -> Option<RevStrip> {
+    let (s, lang) = (&shell.s, shell.lang());
+    let (limit, max) = (s.engine.limit, s.engine.max);
+    if s.car.is_none() || limit <= 0.0 {
+        return None;
+    }
+    let signals = &s.status.signals;
+    let mut strip = RevStrip {
+        max: max.max(limit * 1.04),
+        limit,
+        now: s.link.state.is_live().then_some(signals.rpm),
+        down: None,
+        up: None,
+    };
+    let driving = matches!(s.status.phase, Phase::Driving | Phase::Shifting);
+    let shifts = shell.s.settings.shifting.mode != DriveMode::Manual;
+    let gear = s.status.gear;
+    if let Some(i) = usize::from(gear).checked_sub(1)
+        && let Some(view) = s.gears.get(i).filter(|_| driving && shifts && strip.now.is_some())
+    {
+        let at = |v: Option<f32>| {
+            v.map(|v| v * view.rpm_per_speed).filter(|rpm| (1.0..=strip.max).contains(rpm))
+        };
+        let up = at(shift_speed(&s.map, Way::Up, i, signals.throttle));
+        let down = at(shift_speed(&s.map, Way::Down, i, signals.throttle));
+        // A braking driver is above the point for an upshift, but it is not
+        // coming. Only what lies ahead is worth showing.
+        let (up, down) = if s.status.target == gear {
+            (up.filter(|rpm| *rpm >= signals.rpm), down.filter(|rpm| *rpm <= signals.rpm))
+        } else {
+            (up, down)
+        };
+        strip.up = up.map(|rpm| (rpm, lang.up_to(gear + 1).into()));
+        strip.down = down.filter(|_| gear > 1).map(|rpm| (rpm, lang.down_to(gear - 1).into()));
+    }
+    Some(strip)
 }
 
 /// The gear, what the gearbox thinks, and the two dials as figures.
@@ -66,15 +115,30 @@ fn gear(shell: &Shell) -> Div {
         String::new()
     };
     let held_up = live && s.demo.is_none() && s.enabled && s.output.gate != Gate::Open;
+    let digit = div()
+        .flex_1()
+        .font(theme::display_font())
+        .text_size(theme::GEAR)
+        .line_height(relative(0.86))
+        .child(letter);
+    let value = |v: f32| if live { number(v) } else { "–".into() };
     div()
         .flex()
         .flex_col()
         .child(
-            div()
-                .font(theme::display_font())
-                .text_size(theme::GEAR)
-                .line_height(relative(0.86))
-                .child(letter),
+            div().flex().items_center().child(digit).child(
+                div()
+                    .flex_none()
+                    .w(px(124.))
+                    .flex()
+                    .flex_col()
+                    .gap_4()
+                    .child(figure(
+                        value(st.signals.speed * shell.speed_scale()),
+                        shell.speed_unit(),
+                    ))
+                    .child(figure(value(st.signals.rpm), "rpm")),
+            ),
         )
         .child(
             // Two lines, so that nothing below moves when the reason changes.
@@ -85,31 +149,10 @@ fn gear(shell: &Shell) -> Div {
                 .text_color(if held_up { theme::alarm() } else { theme::text() })
                 .child(thought),
         )
-        .child(
-            div()
-                .mt_3()
-                .flex()
-                .gap_5()
-                .child(figure(
-                    if live {
-                        number(st.signals.speed * shell.speed_scale())
-                    } else {
-                        "–".into()
-                    },
-                    shell.speed_unit(),
-                    px(92.),
-                ))
-                .child(figure(
-                    if live { number(st.signals.rpm) } else { "–".into() },
-                    "rpm",
-                    px(140.),
-                )),
-        )
 }
 
-fn figure(value: SharedString, unit: &'static str, width: gpui::Pixels) -> Div {
+fn figure(value: SharedString, unit: &'static str) -> Div {
     div()
-        .w(width)
         .child(
             div()
                 .font(theme::display_font())
@@ -132,7 +175,7 @@ fn modes(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
             }),
         )
     });
-    segmented("mode", choices.into())
+    segmented("mode", lang.words().driving_mode, choices.into())
 }
 
 fn pedals(shell: &Shell) -> Div {
@@ -142,9 +185,14 @@ fn pedals(shell: &Shell) -> Div {
     div()
         .flex()
         .flex_col()
-        .gap_3()
-        .child(meter(w.throttle, st.signals.throttle * live, None))
-        .child(meter(w.brake, st.signals.brake * live, None))
+        .gap_4()
+        .child(
+            div()
+                .flex()
+                .gap_4()
+                .child(meter(w.throttle, st.signals.throttle * live, None).flex_1())
+                .child(meter(w.brake, st.signals.brake * live, None).flex_1()),
+        )
         .child(meter(w.driving_style, st.sport * live, Some((w.calm, w.sporty))))
 }
 
@@ -164,13 +212,8 @@ fn chart(shell: &Shell, cx: &mut Context<Shell>) -> Div {
         }));
     let area = div().id("gear-chart").flex_1().min_h_0().rounded(theme::RADIUS).bg(theme::deep());
     let Some(plot) = gear_plot(shell) else {
-        let content = if s.car.is_none() && s.link.packets == 0 {
-            welcome(shell, cx).into_any_element()
-        } else {
-            help(w.gear_chart_empty).into_any_element()
-        };
         return div().flex_1().min_h_0().flex().flex_col().gap_3().child(title).child(
-            area.flex().items_center().justify_center().p_6().overflow_y_scroll().child(content),
+            area.flex().items_center().justify_center().p_6().child(help(w.gear_chart_empty)),
         );
     };
     div()
@@ -196,40 +239,66 @@ fn chart(shell: &Shell, cx: &mut Context<Shell>) -> Div {
         )
 }
 
-/// What to do first, where the chart will be.
-fn welcome(shell: &Shell, cx: &mut Context<Shell>) -> Div {
-    let w = shell.lang().words();
-    let go = |page: Page, cx: &mut Context<Shell>| {
-        let shell = cx.weak_entity();
-        move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut gpui::App| {
-            let _ = shell.update(cx, |this, cx| this.go(page, cx));
-        }
+/// What to do first, in place of dials that have nothing to show yet.
+fn welcome(shell: &Shell, cx: &mut Context<Shell>) -> impl IntoElement {
+    let lang = shell.lang();
+    let w = lang.words();
+    let go = |id: &'static str, label: &'static str, page: Page, cx: &mut Context<Shell>| {
+        button(id, label, Look::Plain, cx.listener(move |this, _, _, cx| this.go(page, cx)))
+    };
+    let step = |n: &'static str, content: Div| {
+        div()
+            .flex()
+            .gap_4()
+            .child(
+                div()
+                    .flex_none()
+                    .w(px(26.))
+                    .font(theme::display_font())
+                    .text_size(theme::FIGURE)
+                    .line_height(relative(0.9))
+                    .text_color(theme::accent())
+                    .child(n),
+            )
+            .child(content.flex_1().min_w_0().max_w(px(520.)))
     };
     div()
-        .w_full()
-        .max_w(px(440.))
+        .id("welcome")
+        .size_full()
+        .overflow_y_scrollbar()
+        .p_6()
         .flex()
         .flex_col()
-        .gap_4()
-        .child(heading(w.welcome))
-        .child(help(w.welcome_help))
-        .child(super::connection::values(shell))
+        .gap_6()
+        .child(page_title(w.welcome))
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .gap_5()
+                .child(step("1", div().child(w.welcome_open)))
+                .child(step(
+                    "2",
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(w.welcome_enter)
+                        .child(super::connection::values(shell).max_w(px(360.))),
+                ))
+                .child(step("3", div().child(w.welcome_manual))),
+        )
         .child(
             div()
                 .flex()
                 .gap_2()
-                .child(button(
-                    "welcome-connection",
-                    w.open_connection,
-                    Look::Plain,
-                    go(Page::Connection, cx),
-                ))
-                .child(button(
-                    "welcome-simulator",
-                    w.try_simulator,
-                    Look::Quiet,
-                    go(Page::Simulator, cx),
-                )),
+                .child(go("welcome-connection", w.welcome_trouble, Page::Connection, cx))
+                .child(go("welcome-simulator", w.try_simulator, Page::Simulator, cx)),
+        )
+        .child(
+            section(w.driving_mode)
+                .child(modes(shell, cx))
+                .child(help(lang.mode_help(shell.s.settings.shifting.mode))),
         )
 }
 
@@ -315,7 +384,7 @@ fn sawtooth(map: &ShiftMap, gears: &[GearView], throttle: f32, limit: f32) -> Ve
     let mut start = 0.0;
     for (i, g) in gears.iter().enumerate() {
         points.push((start, start * g.rpm_per_speed));
-        let end = shift_speed(map, i, throttle).filter(|v| *v > start);
+        let end = shift_speed(map, Way::Up, i, throttle).filter(|v| *v > start);
         let last = limit / g.rpm_per_speed;
         let Some(end) = end.filter(|_| i + 1 < gears.len()) else {
             points.push((last, last * g.rpm_per_speed));
@@ -327,9 +396,19 @@ fn sawtooth(map: &ShiftMap, gears: &[GearView], throttle: f32, limit: f32) -> Ve
     points
 }
 
-/// When the gear with this index is left upwards.
-fn shift_speed(map: &ShiftMap, gear: usize, pedal: f32) -> Option<f32> {
-    let at = |i: usize| map.rows.get(i).and_then(|r| r.up.get(gear).copied().flatten());
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Up,
+    Down,
+}
+
+/// When the gear with this index is left this way.
+fn shift_speed(map: &ShiftMap, way: Way, gear: usize, pedal: f32) -> Option<f32> {
+    let at = |i: usize| {
+        let row = map.rows.get(i)?;
+        let speeds = if way == Way::Up { &row.up } else { &row.down };
+        speeds.get(gear).copied().flatten()
+    };
     let next = map.rows.iter().position(|r| r.pedal >= pedal)?;
     let Some(before) = next.checked_sub(1) else { return at(next) };
     let (low, high) = (map.rows[before].pedal, map.rows[next].pedal);
@@ -415,10 +494,10 @@ mod tests {
     #[test]
     fn shift_speed_follows_the_pedal() {
         for (pedal, v) in [(0.0, 5.0), (0.1, 5.0), (0.55, 14.0), (1.0, 23.0)] {
-            assert!((shift_speed(&map(), 0, pedal).unwrap() - v).abs() < 1e-3, "{pedal}");
+            assert!((shift_speed(&map(), Way::Up, 0, pedal).unwrap() - v).abs() < 1e-3, "{pedal}");
         }
-        assert_eq!(shift_speed(&map(), 1, 0.5), None);
-        assert_eq!(shift_speed(&ShiftMap::default(), 0, 0.5), None);
+        assert_eq!(shift_speed(&map(), Way::Up, 1, 0.5), None);
+        assert_eq!(shift_speed(&ShiftMap::default(), Way::Down, 0, 0.5), None);
     }
 
     #[test]

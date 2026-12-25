@@ -84,15 +84,12 @@ pub struct ProxyConfig {
     pub down: PadButton,
     /// XInput slot (0 to 3) of the real pad, or `None` for the first one.
     pub slot: Option<u8>,
-    /// Device instance paths to hide from the game while the proxy runs, from
-    /// [`hidhide`](super::hidhide). Empty if the user takes care of it.
-    pub hide: Vec<String>,
 }
 
 impl Default for ProxyConfig {
     fn default() -> Self {
         // Forza's default layout for manual transmission.
-        Self { up: PadButton::B, down: PadButton::X, slot: None, hide: Vec::new() }
+        Self { up: PadButton::B, down: PadButton::X, slot: None }
     }
 }
 
@@ -163,10 +160,10 @@ pub(super) fn open(config: &OutputConfig) -> Box<dyn ShiftOutput> {
 
 #[cfg(windows)]
 mod windows {
-    use super::super::hidhide::Hidden;
+    use super::super::hidhide::{Hidden, HideError, traces};
     use super::super::{Health, OutputError, Shift, ShiftOutput};
     use super::{ProxyConfig, Refusals, SLOTS, own_slots, pick_pad};
-    use crate::sys::input::{pad_state, set_rumble};
+    use crate::sys::input::{device_chains, pad_state, set_rumble};
     use std::array::from_fn;
     use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, Ordering::Relaxed};
     use std::sync::{Arc, Mutex, PoisonError};
@@ -180,6 +177,8 @@ mod windows {
     const REFRESH: Duration = Duration::from_millis(100);
     /// Asking for an absent pad takes milliseconds, so look for it rarely.
     const SEARCH: Duration = Duration::from_millis(500);
+    /// How often to look for gamepads to hide.
+    const HIDE: Duration = Duration::from_secs(3);
     const NO_LED: u32 = u32::MAX;
 
     struct Shared {
@@ -191,6 +190,8 @@ mod windows {
         led: AtomicU32,
         stop: AtomicBool,
         health: Mutex<Health>,
+        /// Why the game can see the real pad as well, if it can.
+        visible: Mutex<Option<HideError>>,
     }
 
     impl Shared {
@@ -203,7 +204,20 @@ mod windows {
         }
 
         fn health(&self) -> Health {
-            self.health.lock().unwrap_or_else(PoisonError::into_inner).clone()
+            let health = self.health.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let visible = self.visible.lock().unwrap_or_else(PoisonError::into_inner);
+            match &*visible {
+                Some(why) if health == Health::Ready => {
+                    Health::PadVisible { installed: *why != HideError::NotInstalled }
+                }
+                _ => health,
+            }
+        }
+
+        fn hide_pads(&self, hidden: &mut Hidden) {
+            let pads: Vec<_> = device_chains().iter().flat_map(|c| traces(c)).collect();
+            let result = hidden.add(&pads);
+            *self.visible.lock().unwrap_or_else(PoisonError::into_inner) = result.err();
         }
     }
 
@@ -221,6 +235,7 @@ mod windows {
                 led: AtomicU32::new(NO_LED),
                 stop: AtomicBool::new(false),
                 health: Mutex::new(Health::Starting),
+                visible: Mutex::new(None),
             });
             let mut proxy = Self { config, shared, thread: None };
             proxy.start();
@@ -254,7 +269,7 @@ mod windows {
 
         fn press(&mut self, shift: Shift) -> Result<(), OutputError> {
             let health = self.shared.health();
-            if health != Health::Ready {
+            if !health.can_press() {
                 return Err(OutputError::NotReady(health));
             }
             let button = if shift.up { self.config.up } else { self.config.down };
@@ -302,14 +317,23 @@ mod windows {
         }
     }
 
+    struct Finally<F: Fn()>(F);
+
+    impl<F: Fn()> Drop for Finally<F> {
+        fn drop(&mut self) {
+            (self.0)();
+        }
+    }
+
     fn try_run(config: &ProxyConfig, shared: &Arc<Shared>) -> Result<(), Error> {
         // Whoever is there before the virtual pad appears is real, or at least
         // not ours.
         let before = connected();
         let client = Client::connect()?;
         // Dropped last, so that the real pad reappears after the virtual one
-        // is gone.
-        let _hidden = Hidden::new(&config.hide);
+        // is gone. Hidden first, so that the game never sees both.
+        let mut hidden = Hidden::default();
+        shared.hide_pads(&mut hidden);
 
         let mut pad = Xbox360Wired::new(client, TargetId::XBOX360_WIRED);
         pad.plugin()?;
@@ -325,7 +349,24 @@ mod windows {
             }
         });
 
-        let result = forward(config, shared, &mut pad, before);
+        let done = AtomicBool::new(false);
+        let result = thread::scope(|scope| {
+            // On a thread of its own: HidHide takes a while to answer, and the
+            // player's input must not wait for it.
+            scope.spawn(|| {
+                let mut looked = Instant::now();
+                while !done.load(Relaxed) {
+                    thread::sleep(Duration::from_millis(50));
+                    if looked.elapsed() >= HIDE {
+                        shared.hide_pads(&mut hidden);
+                        looked = Instant::now();
+                    }
+                }
+            });
+            // Also after a panic, or the scope would wait forever.
+            let _done = Finally(|| done.store(true, Relaxed));
+            forward(config, shared, &mut pad, before)
+        });
         drop(pad);
         let _ = rumble.join();
         result

@@ -30,7 +30,7 @@ pub enum Outcome {
     Blocked(Gate),
     /// Not sent, because it had waited too long or too many were waiting.
     Stale,
-    Failed(String),
+    Failed(OutputError),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,7 +130,9 @@ impl OutputWorker {
     /// Asks for a gear change and returns at once.
     pub fn request(&self, shift: Shift, id: u64) {
         if !self.is_alive() {
-            return self.shared.report(id, Outcome::Failed("the output has stopped".into()));
+            return self
+                .shared
+                .report(id, Outcome::Failed(OutputError::System("the output has stopped".into())));
         }
         let mut state = self.shared.lock();
         if state.jobs.len() < MAX_QUEUED {
@@ -314,7 +316,7 @@ impl Worker {
                     other => Health::Error(other.to_string()),
                 };
                 self.release();
-                self.shared.report(id, Outcome::Failed(error.to_string()));
+                self.shared.report(id, Outcome::Failed(error));
             }
         }
     }

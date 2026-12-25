@@ -5,8 +5,9 @@
 
 use fhrg_runtime::{
     BackendKind, DriveMode, Drivetrain, EngineKind, Finding, FindingKind, Fix, FixError,
-    ForeignSender, Gate, GearboxChoice, GearboxKind, Health, KeySlot, Language, LinkState,
-    NoticeKind, PortProblem, ProcessInfo, REFLECT_IP, Reason, Snapshot, Title,
+    ForeignSender, ForwardError, Gate, GearboxChoice, GearboxKind, Health, KeySlot, Language,
+    LinkState, NoticeKind, OutputError, PadButton, PortProblem, ProcessInfo, REFLECT_IP, Reason,
+    ReflectError, Snapshot, Title,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,8 +92,12 @@ words! {
     legend_now: "Now", "目前";
 
     welcome: "Connect the game", "連接遊戲";
-    welcome_help: "In Forza Horizon, open Settings, then HUD and gameplay. Enter these values at the bottom, set the transmission to Manual, and drive a few metres.",
-        "在 Forza Horizon 中開啟「設定 > HUD 與遊戲玩法」，於最下方輸入以下數值，並將變速箱設為「手動」，然後行駛一小段路。";
+    welcome_open: "In Forza Horizon, open Settings, then HUD and gameplay, and scroll to the bottom.",
+        "在 Forza Horizon 中開啟「設定 > HUD 與遊戲玩法」，捲動到最下方。";
+    welcome_enter: "Enter these values.", "輸入以下數值。";
+    welcome_manual: "In the difficulty settings, set the transmission to Manual. Then drive a few metres, and this page shows your car.",
+        "在難度設定中將變速箱設為「手動」，然後行駛一小段路，這個頁面就會顯示你的車。";
+    welcome_trouble: "Nothing arrives?", "收不到資料？";
     try_simulator: "Try the simulator", "試用模擬器";
 
     // Shift points
@@ -160,7 +165,7 @@ words! {
         "儲存原始遙測資料。回報問題時附上檔案，就能重現當時的狀況。";
     record: "Start recording", "開始錄製";
     stop_recording: "Stop recording", "停止錄製";
-    reflecting: "Packets are being returned to this PC by the reflect helper.",
+    reflecting: "The reflect helper is returning packets to this PC.",
         "反射工具正在將封包送回這台電腦。";
     stop: "Stop", "停止";
 
@@ -174,7 +179,7 @@ words! {
         "適合方向盤。換檔以搖桿按鈕送出，用意是維持力回饋不中斷。此為實驗功能：需要 vJoy 驅動程式，且方向盤必須維持為裝置 1。";
     proxy: "Virtual gamepad", "虛擬手把";
     proxy_help: "For Xbox gamepads. The game sees a copy of your pad with the shifts mixed in, which is meant to keep rumble on. Experimental: it needs ViGEmBus and HidHide, and the triggers lose their own vibration.",
-        "適合 Xbox 手把。遊戲看到的是混入換檔訊號的手把副本，用意是維持震動不中斷。此為實驗功能：需要 ViGEmBus 與 HidHide，且板機將失去獨立震動。";
+        "適合 Xbox 手把。遊戲看到的是混入換檔訊號的手把副本，用意是維持震動不中斷。此為實驗功能：需要 ViGEmBus 與 HidHide，且扳機將失去獨立震動。";
     get_vjoy: "Get vJoy", "取得 vJoy";
     get_vigem: "Get ViGEmBus", "取得 ViGEmBus";
     get_hidhide: "Get HidHide", "取得 HidHide";
@@ -183,6 +188,8 @@ words! {
     press_a_key: "Press a key", "請按下按鍵";
     keys_help: "Must match the keys for shifting in the game. Set the game's transmission to Manual, not to Manual with clutch.",
         "必須與遊戲內的換檔按鍵相同。遊戲的變速箱請設為「手動」，而非「手動（含離合器）」。";
+    pad_help: "Must match the buttons for shifting in the game. B and X are its default.",
+        "必須與遊戲內的換檔按鈕相同。遊戲預設為 B 與 X。";
     hold_time: "Hold the button for", "按住時間";
     test: "Test", "測試";
     test_help: "Press a button, then switch to the game within three seconds. The game must be in front.",
@@ -214,8 +221,8 @@ words! {
     updates: "Look for a new version at every start", "每次啟動時檢查新版本";
     check_now: "Check now", "立即檢查";
     hotkeys: "Keys while driving", "行車時的按鍵";
-    hotkeys_help: "They work while the game is in front.", "遊戲在最前方時也有效。";
-    toggle: "Start or stop shifting", "開始或停止換檔";
+    hotkeys_help: "They only work while the game is in front.", "只有遊戲在最前方時才有效。";
+    toggle: "Shift for me, on and off", "開關自動換檔";
     none: "None", "無";
     remove: "Remove", "移除";
     game_exe: "Program to accept as the game", "視為遊戲的程式";
@@ -301,7 +308,7 @@ impl Lang {
     /// Short, for a list of shifts.
     pub fn reason(self, reason: Reason) -> &'static str {
         match reason {
-            Reason::Steady => self.pick("Right gear", "檔位適當"),
+            Reason::Steady => self.pick("No reason to shift", "檔位適當"),
             Reason::Economy => self.pick("Lower revs are enough", "低轉速已足夠"),
             Reason::MorePowerAbove => self.pick("More power in the next gear", "下一檔馬力更大"),
             Reason::Limiter => self.pick("Near the limiter", "接近斷油轉速"),
@@ -379,6 +386,9 @@ impl Lang {
             Health::Ready => self.pick("Ready", "就緒").into(),
             Health::DriverMissing => self.pick("Driver not installed", "尚未安裝驅動程式").into(),
             Health::DeviceMissing => self.pick("Device not found", "找不到裝置").into(),
+            Health::PadVisible { .. } => self
+                .pick("Works, but the game sees two gamepads", "可用，但遊戲會看到兩個手把")
+                .into(),
             Health::DeviceBusy { owner } => {
                 let who = self.process(owner.as_ref());
                 self.pick(format!("In use by {who}"), format!("{who}正在使用"))
@@ -391,6 +401,94 @@ impl Lang {
                 self.pick("Only available on Windows", "僅適用於 Windows").into()
             }
             Health::Error(e) => e.clone(),
+        }
+    }
+
+    /// What to do about it.
+    pub fn health_help(self, health: &Health, kind: BackendKind) -> Option<&'static str> {
+        let is_pad = kind == BackendKind::GamepadProxy;
+        Some(match health {
+            Health::DriverMissing if is_pad => self.pick(
+                "Install ViGEmBus, and HidHide so that the game sees one gamepad only. Restart the PC afterwards.",
+                "請安裝 ViGEmBus，並安裝 HidHide 讓遊戲只看到一個手把，完成後重新啟動電腦。",
+            ),
+            Health::DriverMissing => self.pick(
+                "Install vJoy and restart the PC.",
+                "請安裝 vJoy 並重新啟動電腦。",
+            ),
+            Health::DeviceMissing if is_pad => {
+                self.pick("Connect an Xbox gamepad, or switch it on.", "請連接或開啟 Xbox 手把。")
+            }
+            Health::DeviceMissing => self.pick(
+                "Switch this device on in Configure vJoy, or choose another one.",
+                "請在 Configure vJoy 中啟用這個裝置，或選擇其他裝置。",
+            ),
+            Health::DeviceBusy { .. } => self.pick(
+                "Close that program, or choose another device.",
+                "請關閉該程式，或選擇其他裝置。",
+            ),
+            Health::NotEnoughButtons { .. } => self.pick(
+                "Give the device more buttons in Configure vJoy.",
+                "請在 Configure vJoy 中增加這個裝置的按鈕數。",
+            ),
+            Health::PadVisible { installed: false } => self.pick(
+                "The game may listen to both and act twice on every button. HidHide hides the real one. Restart the PC after installing it.",
+                "遊戲可能同時接收兩者，使每個按鈕作用兩次。HidHide 可以隱藏實體手把，安裝後請重新啟動電腦。",
+            ),
+            Health::PadVisible { installed: true } => self.pick(
+                "The game may listen to both and act twice on every button. HidHide does not answer: close its configuration window. If the game ran already, reconnect the gamepad.",
+                "遊戲可能同時接收兩者，使每個按鈕作用兩次。HidHide 沒有回應：請關閉它的設定視窗。若遊戲已在執行，請重新連接手把。",
+            ),
+            Health::Starting | Health::Ready | Health::Unsupported | Health::Error(_) => {
+                return None;
+            }
+        })
+    }
+
+    pub fn pad_button(self, button: PadButton) -> &'static str {
+        match button {
+            PadButton::A => "A",
+            PadButton::B => "B",
+            PadButton::X => "X",
+            PadButton::Y => "Y",
+            PadButton::LeftBumper => self.pick("Left bumper", "左肩鍵"),
+            PadButton::RightBumper => self.pick("Right bumper", "右肩鍵"),
+            PadButton::LeftStick => self.pick("Left stick", "左搖桿"),
+            PadButton::RightStick => self.pick("Right stick", "右搖桿"),
+            PadButton::DpadUp => self.pick("D-pad up", "方向鍵上"),
+            PadButton::DpadDown => self.pick("D-pad down", "方向鍵下"),
+            PadButton::DpadLeft => self.pick("D-pad left", "方向鍵左"),
+            PadButton::DpadRight => self.pick("D-pad right", "方向鍵右"),
+            PadButton::Menu => self.pick("Menu", "功能表"),
+            PadButton::View => self.pick("View", "檢視"),
+        }
+    }
+
+    pub fn forward_error(self, e: &ForwardError) -> String {
+        match e {
+            ForwardError::OurOwnAddress(addr) => self.pick(
+                format!(
+                    "This program listens on {addr} itself. Use the port of the other program."
+                ),
+                format!("{addr} 是本程式自己的位址，請改用另一個程式的連接埠。"),
+            ),
+            ForwardError::BadTarget(addr) => self.pick(
+                format!("Nothing can be sent to {addr}. Use the port of the other program."),
+                format!("無法傳送到 {addr}，請改用另一個程式的連接埠。"),
+            ),
+            ForwardError::System(e) => self
+                .pick(format!("Windows refuses to forward: {e}"), format!("Windows 拒絕轉送：{e}")),
+        }
+    }
+
+    fn output_error(self, e: &OutputError) -> String {
+        match e {
+            OutputError::NotReady(health) => self.health(health),
+            OutputError::NoSuchGear(gear) => self.pick(
+                format!("no button is assigned to gear {gear}"),
+                format!("{gear} 檔沒有對應的按鈕"),
+            ),
+            OutputError::System(e) => e.clone(),
         }
     }
 
@@ -542,8 +640,8 @@ impl Lang {
                 ("其他裝置尚無法連到這台電腦", "加入防火牆規則後，Xbox 或另一台電腦才能傳送遙測資料。遊戲在本機執行則不需要。"),
             ),
             K::TryReflect => self.pick(
-                ("One more way for sandboxed games".into(), format!("The game can send to {REFLECT_IP} and a helper returns the packets. It needs WinDivert, a driver you download yourself, and it may upset anti-cheat software.")),
-                ("沙箱遊戲的最後手段".into(), format!("讓遊戲送往 {REFLECT_IP}，再由輔助工具將封包送回。需要自行下載 WinDivert 驅動程式，且可能觸發反作弊軟體。")),
+                ("One more way for sandboxed games".into(), format!("The game can send to {REFLECT_IP} and the reflect helper returns the packets. It needs WinDivert, a driver you download yourself, and it may upset anti-cheat software.")),
+                ("沙箱遊戲的最後手段".into(), format!("讓遊戲送往 {REFLECT_IP}，再由反射工具將封包送回。需要自行下載 WinDivert 驅動程式，且可能觸發反作弊軟體。")),
             ),
             K::ReflectSeesNothing => self.pick(
                 ("The reflect helper sees no packets".into(), format!("Enter {REFLECT_IP} as the Data Out address in the game.")),
@@ -557,6 +655,14 @@ impl Lang {
                 ("Returned packets do not arrive", "The firewall probably stops them. Allow this program there."),
                 ("送回的封包沒有收到", "很可能被防火牆攔下，請在防火牆中允許本程式。"),
             ),
+            K::PadVisible { installed } => {
+                let health = Health::PadVisible { installed: *installed };
+                let help = self.health_help(&health, BackendKind::GamepadProxy);
+                (
+                    self.pick("The game sees two gamepads", "遊戲會看到兩個手把").into(),
+                    help.unwrap_or_default().into(),
+                )
+            }
             K::OutputNotReady(health) => (
                 self.pick("Shifts cannot be sent", "無法送出換檔").into(),
                 self.health(health),
@@ -593,7 +699,7 @@ impl Lang {
                 self.pick(format!("Use port {port}"), format!("改用連接埠 {port}"))
             }
             Fix::ListenOnAll => self.pick("Accept other devices", "接受其他裝置").into(),
-            Fix::StartReflect => self.pick("Start the helper", "啟動輔助工具").into(),
+            Fix::StartReflect => self.pick("Start the reflect helper", "啟動反射工具").into(),
             Fix::RestartGame => self.pick("I restarted the game", "已重新啟動遊戲").into(),
             Fix::SwapShiftKeys => self.pick("Swap the keys", "對調按鍵").into(),
         }
@@ -615,8 +721,8 @@ impl Lang {
                 self.pick("Other devices are accepted now.", "現在會接受其他裝置。").into()
             }
             Fix::StartReflect => self.pick(
-                format!("Helper started. Enter {REFLECT_IP} in the game."),
-                format!("輔助工具已啟動，請在遊戲中輸入 {REFLECT_IP}。"),
+                format!("Reflect helper started. Enter {REFLECT_IP} in the game."),
+                format!("反射工具已啟動，請在遊戲中輸入 {REFLECT_IP}。"),
             ),
             Fix::SwapShiftKeys => self.pick("Keys swapped.", "已對調按鍵。").into(),
             Fix::RunAsAdmin | Fix::RestartGame => self.pick("Done.", "完成。").into(),
@@ -638,7 +744,47 @@ impl Lang {
             FixError::HelperFailed(code) => {
                 self.pick(format!("Windows reported error {code}."), format!("Windows 回報錯誤 {code}。"))
             }
+            FixError::Reflect(e) => self.reflect_error(e),
             FixError::System(e) => e.clone(),
+        }
+    }
+
+    fn reflect_error(self, e: &ReflectError) -> String {
+        match e {
+            ReflectError::FilesMissing => self.pick(
+                "Put WinDivert.dll and WinDivert64.sys of WinDivert 2.2.2 (x64) next to this program.",
+                "請將 WinDivert 2.2.2（x64）的 WinDivert.dll 與 WinDivert64.sys 放在本程式旁邊。",
+            ).into(),
+            ReflectError::FilesUnknown => self.pick(
+                "The WinDivert files are not the original ones of version 2.2.2 (x64). Download them again.",
+                "WinDivert 檔案並非 2.2.2（x64）的原始檔案，請重新下載。",
+            ).into(),
+            ReflectError::NotAdmin => {
+                self.pick("It needs administrator rights.", "需要系統管理員權限。").into()
+            }
+            ReflectError::SignatureRejected => self.pick(
+                "Windows does not accept the driver's signature.",
+                "Windows 不接受驅動程式的簽章。",
+            ).into(),
+            ReflectError::OtherVersionLoaded => self.pick(
+                "Another program uses a different version of WinDivert. Restart the PC and try again.",
+                "其他程式正在使用不同版本的 WinDivert，請重新啟動電腦後再試。",
+            ).into(),
+            ReflectError::Blocked => self.pick(
+                "Security software blocks the driver.",
+                "驅動程式被防毒軟體封鎖。",
+            ).into(),
+            ReflectError::FilteringEngineOff => self.pick(
+                "The Windows service Base Filtering Engine is not running.",
+                "Windows 服務「Base Filtering Engine」未執行。",
+            ).into(),
+            ReflectError::HelperFailed => {
+                self.pick("The reflect helper has stopped.", "反射工具已停止。").into()
+            }
+            ReflectError::Os(code) => self.pick(
+                format!("Windows reported error {code}."),
+                format!("Windows 回報錯誤 {code}。"),
+            ),
         }
     }
 
@@ -649,11 +795,12 @@ impl Lang {
                 let (what, why) = (self.fix(fix), self.fix_error(e));
                 self.pick(format!("“{what}” did not work. {why}"), format!("「{what}」失敗。{why}"))
             }
-            NoticeKind::FileSetAside(path) => {
-                let path = path.display();
+            NoticeKind::FilesSetAside(paths) => {
+                let paths: Vec<_> = paths.iter().map(|p| p.display().to_string()).collect();
+                let paths = paths.join(self.pick(" and ", " 與 "));
                 self.pick(
-                    format!("A settings file could not be read. It was kept as {path}, and defaults are used."),
-                    format!("設定檔無法讀取，已另存為 {path}，並改用預設值。"),
+                    format!("Some settings could not be read. They were kept as {paths}, and defaults are used."),
+                    format!("部分設定無法讀取，已另存為 {paths}，並改用預設值。"),
                 )
             }
             NoticeKind::SaveFailed(e) => {
@@ -667,15 +814,33 @@ impl Lang {
                 self.pick(format!("Recording failed: {e}"), format!("錄製失敗：{e}"))
             }
             NoticeKind::TestSent => self.pick("Button pressed.", "已按下按鈕。").into(),
-            NoticeKind::TestFailed(e) if e.is_empty() => self
-                .pick(
+            NoticeKind::TestBlocked(gate) => match gate {
+                Gate::GameNotRunning => self.pick(
+                    "Not pressed, because the game is not running.",
+                    "遊戲未執行，因此沒有按下。",
+                ),
+                Gate::NeedsElevation => self.pick(
+                    "Not pressed, because the game runs as administrator and this program does not.",
+                    "遊戲以系統管理員身分執行而本程式不是，因此沒有按下。",
+                ),
+                Gate::Open | Gate::NotForeground => self.pick(
                     "Not pressed, because the game was not in front.",
                     "遊戲不在最前方，因此沒有按下。",
-                )
-                .into(),
+                ),
+            }
+            .into(),
+            NoticeKind::TestDropped => self.pick(
+                "Not pressed, because the output has changed. Try again.",
+                "換檔輸出已變更，因此沒有按下，請再試一次。",
+            ).into(),
             NoticeKind::TestFailed(e) => {
+                let e = self.output_error(e);
                 self.pick(format!("Not pressed: {e}"), format!("沒有按下：{e}"))
             }
+            NoticeKind::ReflectStopped => self.pick(
+                "The reflect helper was stopped because the port has changed. Start it again.",
+                "連接埠已變更，反射工具已停止，請重新啟動它。",
+            ).into(),
             NoticeKind::UpToDate => {
                 self.pick("You have the latest version.", "已是最新版本。").into()
             }
@@ -692,11 +857,37 @@ impl Lang {
         self.pick(format!("Version {version} is available."), format!("有新版本 {version}。"))
     }
 
-    pub fn simulating(self, vehicle: &str, scenario: &str) -> String {
+    pub fn simulating(self, vehicle: &str) -> String {
+        self.pick(format!("Simulating: {vehicle}"), format!("模擬中：{vehicle}"))
+    }
+
+    /// The next gear, where the engine speed says so.
+    pub fn up_to(self, gear: u8) -> String {
+        self.pick(format!("Up to {gear}"), format!("升 {gear} 檔"))
+    }
+
+    pub fn down_to(self, gear: u8) -> String {
+        self.pick(format!("Down to {gear}"), format!("降 {gear} 檔"))
+    }
+
+    /// Why there is no window.
+    pub fn no_window(self, e: &str) -> String {
         self.pick(
-            format!("Simulating {vehicle}. {scenario}."),
-            format!("模擬中：{vehicle}。{scenario}。"),
+            format!("The window cannot be opened. Updating the graphics driver may help.\n\n{e}"),
+            format!("無法開啟視窗，更新顯示卡驅動程式可能有幫助。\n\n{e}"),
         )
+    }
+
+    pub fn already_running(self) -> String {
+        self.pick(
+            "The program is already running. If there is no window, end it in the Task Manager.",
+            "程式已在執行。若看不到視窗，請在工作管理員中結束它。",
+        )
+        .into()
+    }
+
+    pub fn no_start(self, e: &str) -> String {
+        self.pick(format!("The gearbox cannot start.\n\n{e}"), format!("變速箱無法啟動。\n\n{e}"))
     }
 
     pub fn pressing_in(self, seconds: u32) -> String {

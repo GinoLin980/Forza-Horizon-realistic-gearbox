@@ -1,9 +1,10 @@
 //! Where settings live, and how to replace a file without ever losing it.
 
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 const APP: &str = "ForzaHorizonRealisticGearbox";
 
@@ -29,6 +30,31 @@ fn base_dir(var: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     var("XDG_CONFIG_HOME")
         .filter(|p| p.is_absolute())
         .or_else(|| var("HOME").filter(|p| p.is_absolute()).map(|p| p.join(".config")))
+}
+
+/// Proof that no other copy of the program uses a directory. Ends with it.
+#[derive(Debug)]
+pub struct Claim(#[allow(dead_code, reason = "holds the lock")] Option<File>);
+
+/// Claims a directory for this copy of the program, or returns `None` if another
+/// one has it. Two copies would overwrite each other's settings, compete for the
+/// port and press every key twice.
+pub fn claim(dir: &Path, patience: Duration) -> Option<Claim> {
+    let end = Instant::now() + patience;
+    let open = || {
+        fs::create_dir_all(dir)?;
+        File::options().create(true).truncate(false).write(true).open(dir.join("running.lock"))
+    };
+    // A disk that does not cooperate is no reason to refuse work.
+    let Ok(file) = open() else { return Some(Claim(None)) };
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Some(Claim(Some(file))),
+            Err(TryLockError::Error(_)) => return Some(Claim(None)),
+            Err(TryLockError::WouldBlock) if Instant::now() >= end => return None,
+            Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
 }
 
 /// Writes a file so that a crash or a full disk leaves the old content intact.
@@ -66,6 +92,21 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_directory_has_one_user() {
+        let dir = scratch("claim");
+        let first = claim(&dir, Duration::ZERO).unwrap();
+        assert!(claim(&dir, Duration::ZERO).is_none());
+        // The old copy is on its way out while the new one waits.
+        let leaving = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(first);
+        });
+        assert!(claim(&dir, Duration::from_secs(10)).is_some());
+        leaving.join().unwrap();
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("fhrg-{name}-{}", std::process::id()));

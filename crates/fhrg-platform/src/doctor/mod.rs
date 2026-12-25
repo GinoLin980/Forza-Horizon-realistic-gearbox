@@ -18,7 +18,7 @@ mod helper;
 mod loopback;
 
 pub use firewall::{FirewallState, firewall_state};
-pub use fix::{Fix, FixError, apply_fix, relaunch_as_admin};
+pub use fix::{Fix, FixError, RELAUNCH_FLAG, apply_fix, relaunch_as_admin};
 pub use helper::{HELPER_FLAG, run_elevated_helper};
 pub use loopback::{installed_families, loopback_status};
 
@@ -241,6 +241,11 @@ pub enum FindingKind {
 
     // Shifting
     OutputNotReady(Health),
+    /// Works, but the game sees two gamepads.
+    PadVisible {
+        /// Whether HidHide is there.
+        installed: bool,
+    },
     /// Windows discards our keys because the game has more rights.
     GameIsElevated,
     /// Not in manual mode, or key not bound.
@@ -487,10 +492,12 @@ impl Findings {
 
     fn about_shifting(&mut self, o: &Observed) {
         use FindingKind as K;
-        if let Some(health) = &o.output
-            && !matches!(health, Health::Ready | Health::Starting)
-        {
-            self.add(Severity::Error, K::OutputNotReady(health.clone()), None);
+        match &o.output {
+            None | Some(Health::Ready | Health::Starting) => {}
+            &Some(Health::PadVisible { installed }) => {
+                self.add(Severity::Warning, K::PadVisible { installed }, None);
+            }
+            Some(health) => self.add(Severity::Error, K::OutputNotReady(health.clone()), None),
         }
         if o.output_is_keyboard && o.game.as_ref().is_some_and(|g| g.elevated_above_us) {
             // No use if we are administrator already.
@@ -868,5 +875,8 @@ mod tests {
             kinds(&o),
             [K::OutputNotReady(Health::DriverMissing), K::VJoyHasForceFeedback, K::Receiving]
         );
+        o.vjoy_has_force_feedback = false;
+        o.output = Some(Health::PadVisible { installed: true });
+        assert_eq!(kinds(&o), [K::PadVisible { installed: true }, K::Receiving]);
     }
 }

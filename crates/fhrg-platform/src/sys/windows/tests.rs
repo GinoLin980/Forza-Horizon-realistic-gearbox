@@ -94,6 +94,9 @@ fn input_calls_return() {
         }
     }
     assert!(start.elapsed() < Duration::from_secs(2));
+    for chain in input::device_chains() {
+        assert!(chain.iter().all(|path| path.contains('\\')), "{chain:?}");
+    }
 }
 
 #[test]

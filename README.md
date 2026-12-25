@@ -39,7 +39,7 @@ moment, and presses the shift buttons for you.
 
 1. Download the app from the
    [release page](https://github.com/GinoLin980/Forza-Horizon-realistic-gearbox/releases)
-   and start it. Version 3 needs 64-bit Windows 10 or 11.
+   unpack it and start `forza-gearbox.exe`. Version 3 needs 64-bit Windows 10 or 11.
 2. In the game, open *Settings*, then *HUD and gameplay*. At the very bottom:
    * Data Out: `On`
    * Data Out IP address: `127.0.0.1`
@@ -104,7 +104,8 @@ cargo run -p fhrg-ui -- --demo            # the window without the game
 On Linux, GPUI needs the development packages of libxkbcommon, Wayland, XCB and
 fontconfig. The app runs there as a preview only, it cannot reach the game.
 
-The Python version is kept in [`legacy`](legacy).
+The Python version is kept in [`legacy`](legacy). Its export of torque curves has
+no counterpart in version 3 yet; the *Engine* page only shows them.
 
 ## Disclaimer
 

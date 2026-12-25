@@ -58,13 +58,22 @@ fn read<T: DeserializeOwned + Default>(path: &Path, set_aside: &mut Vec<PathBuf>
         _ => {
             // Saving would overwrite what may be repaired by hand, or belong
             // to a newer version of this program.
-            let backup = path.with_extension("unreadable.json");
+            let backup = free_name(path);
             if fs::rename(path, &backup).is_ok() {
                 set_aside.push(backup);
             }
             T::default()
         }
     }
+}
+
+/// Next to the file, and not the name of an earlier backup.
+fn free_name(path: &Path) -> PathBuf {
+    let name = |n: u32| match n {
+        1 => path.with_extension("unreadable.json"),
+        n => path.with_extension(format!("unreadable-{n}.json")),
+    };
+    (1..1000).map(name).find(|p| !p.exists()).unwrap_or_else(|| name(1))
 }
 
 enum Job {
@@ -84,7 +93,9 @@ impl Saver {
         let (jobs, todo) = mpsc::channel::<Job>();
         let (report, errors) = mpsc::channel();
         let work = move || {
-            let mut written = [Vec::new(), Vec::new()];
+            // What has not changed since the start need not be written either.
+            let mut written = [settings_path(&dir), garage_path(&dir)]
+                .map(|path| fs::read(path).unwrap_or_default());
             for job in todo {
                 let (i, path, json) = match job {
                     Job::Settings(s) => (0, settings_path(&dir), encode(*s)),
@@ -176,6 +187,11 @@ mod tests {
         assert_eq!(loaded.set_aside.len(), 2);
         assert!(loaded.set_aside.iter().all(|p| p.is_file()));
         assert!(!settings_path(&dir).exists());
+        // Another one does not replace the first.
+        fs::write(settings_path(&dir), "nonsense").unwrap();
+        let again = load(&dir).set_aside;
+        assert_eq!(again.len(), 1);
+        assert!(!loaded.set_aside.contains(&again[0]));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

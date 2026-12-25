@@ -63,6 +63,8 @@ const TICK: Duration = Duration::from_millis(250);
 const RESCAN: Duration = Duration::from_secs(5);
 const RESCAN_LIVE: Duration = Duration::from_secs(30);
 const LIVE: Duration = Duration::from_millis(1500);
+/// Loading a driver takes a moment, more so with security software.
+const REFLECT_START: Duration = Duration::from_secs(20);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -127,8 +129,10 @@ impl Monitor {
         let wake = self.wake.clone();
         let work = move || {
             let result = match fix {
-                Fix::StartReflect => Reflector::start(port).map(|r| {
+                Fix::StartReflect => Reflector::start(port).and_then(|mut r| {
+                    r.wait_until_running(REFLECT_START)?;
                     *lock(&shared.reflector) = Some(r);
+                    Ok(())
                 }),
                 _ => doctor::apply_fix(&fix),
             };

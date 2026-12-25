@@ -1,4 +1,4 @@
-use crate::shell::Shell;
+use crate::shell::{Shell, severity_color};
 use crate::theme;
 use crate::widgets::{Look, button, fact, help, page, section};
 use fhrg_runtime::{Command, Finding, Fix, REFLECT_IP, REPOSITORY, Severity};
@@ -80,12 +80,7 @@ fn findings(shell: &Shell, cx: &mut Context<Shell>) -> Div {
 fn finding(shell: &Shell, i: usize, f: &Finding, cx: &mut Context<Shell>) -> Div {
     let lang = shell.lang();
     let (title, detail) = lang.finding(f);
-    let color = match f.severity {
-        Severity::Ok => theme::good(),
-        Severity::Info => theme::text_muted(),
-        Severity::Warning => theme::accent(),
-        Severity::Error => theme::alarm(),
-    };
+    let color = severity_color(f.severity);
     let fix = f.fix.clone().map(|fix| {
         let label = lang.fix(&fix);
         // Only the most serious problem gets the loud button.
@@ -135,21 +130,20 @@ pub fn field(
     cx: &mut Context<Shell>,
     apply: fn(&mut Shell, &mut Context<Shell>),
 ) -> Div {
+    let w = shell.lang().words();
     div()
         .flex()
         .items_center()
         .gap_2()
         .child(div().w(px(width)).child(Input::new(state).aria_label(label)))
-        .child(button(
-            id,
-            shell.lang().words().apply,
-            Look::Plain,
-            cx.listener(move |this, _, _, cx| apply(this, cx)),
-        ))
+        .child(
+            button(id, w.apply, Look::Plain, cx.listener(move |this, _, _, cx| apply(this, cx)))
+                .aria_label(format!("{}: {label}", w.apply)),
+        )
 }
 
-fn error(text: &str) -> Div {
-    div().text_size(theme::SMALL).text_color(theme::alarm()).child(text.to_owned())
+pub fn error(text: &str) -> Div {
+    div().text_size(theme::NOTE).text_color(theme::alarm()).child(text.to_owned())
 }
 
 fn port(shell: &Shell, cx: &mut Context<Shell>) -> Div {
@@ -163,10 +157,11 @@ fn port(shell: &Shell, cx: &mut Context<Shell>) -> Div {
 fn forward(shell: &Shell, cx: &mut Context<Shell>) -> Div {
     let w = shell.lang().words();
     let input = &shell.forward;
+    let problem = shell.s.link.forward_error.as_ref().map(|e| shell.lang().forward_error(e));
     section(w.forward)
         .child(field("apply-forward", w.forward, input, 360., shell, cx, Shell::apply_forward))
         .when(shell.forward_wrong, |d| d.child(error(w.invalid_targets)))
-        .children(shell.s.link.forward_error.as_deref().map(error))
+        .children(problem.map(|e| error(&e)))
         .child(help(w.forward_help))
 }
 

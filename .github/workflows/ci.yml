@@ -73,6 +73,11 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: ./.github/smoke-test.ps1 target/release/forza-gearbox.exe smoke
+      - name: The licences for a release can be collected
+        shell: bash
+        run: |
+          .github/third-party-licenses.sh > licenses.txt
+          grep -q '^gpui 0' licenses.txt && grep -q 'SIL OPEN FONT LICENSE' licenses.txt
       - uses: actions/upload-artifact@v7
         if: always()
         with:

@@ -55,7 +55,7 @@ impl Rig {
         let in_front = Arc::new(AtomicBool::new(true));
         let (seen, front) = (latest.clone(), in_front.clone());
         let runtime = Runtime::start_with(
-            Options { dir: Some(dir.clone()), demo: None },
+            Options { dir: Some(dir.clone()), ..Options::default() },
             move |config, _| {
                 let gate = move || {
                     if front.load(Ordering::Relaxed) { Gate::Open } else { Gate::NotForeground }
@@ -198,6 +198,32 @@ fn strangers_and_menus_are_told_apart() {
     }
     let s = rig.wait_for("a menu", |s| s.link.state == LinkState::NotDriving);
     assert_eq!((s.status.phase, s.car.is_none()), (Phase::Idle, true));
+    // A single stray packet changes nothing while the game sends.
+    send(&[7; 100]);
+    send(&[0; 324]);
+    send(&[7; 100]);
+    thread::sleep(Duration::from_millis(300));
+    let s = rig.latest.lock().unwrap().clone().unwrap();
+    assert_eq!(s.link.state, LinkState::NotDriving);
+}
+
+#[test]
+fn a_second_copy_gives_way() {
+    let mut rig = Rig::new("twice", 20_909, Settings::default());
+    let start = |patience| {
+        let options = Options { dir: Some(rig.dir.clone()), patience, demo: None };
+        Runtime::start(options, |_| {})
+    };
+    let error = start(Duration::ZERO).err().expect("two copies at once");
+    assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    let old = rig.runtime.take();
+    let waiting = thread::scope(|scope| {
+        let new = scope.spawn(|| start(Duration::from_secs(10)).map(drop));
+        thread::sleep(Duration::from_millis(100));
+        drop(old);
+        new.join().unwrap()
+    });
+    waiting.expect("the old copy has ended");
 }
 
 #[test]
@@ -207,6 +233,7 @@ fn forwards_and_records() {
     let forward_to = vec![other.local_addr().unwrap()];
     let rig = Rig::new("forward", 20_907, Settings { forward_to, ..Settings::default() });
     rig.wait_for("a socket", |s| s.link.state == LinkState::Waiting);
+    rig.send(Command::SetMode(DriveMode::Sport));
     rig.send(Command::StartRecording);
     let path = rig.wait_for("a recording", |s| s.recording.is_some()).recording.unwrap();
     rig.drive("ev", "launch", 0.5);
@@ -214,8 +241,9 @@ fn forwards_and_records() {
     assert_eq!(other.recv(&mut buf).unwrap(), 324);
     rig.send(Command::StopRecording);
     rig.wait_for("the end", |s| s.recording.is_none());
-    let recorded = fhrg_telemetry::RecordingReader::new(fs::File::open(&*path).unwrap()).unwrap();
-    assert!(recorded.count() > 20);
+    let (notes, packets) = fhrg_sim::recording::open(&path).unwrap();
+    assert_eq!((&*notes.version, notes.shifting.mode), (fhrg_runtime::VERSION, DriveMode::Sport));
+    assert!(packets.map(Result::unwrap).count() > 20);
 }
 
 #[test]

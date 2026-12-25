@@ -3,7 +3,7 @@
 use crate::pages;
 use crate::text::{Lang, Words};
 use crate::theme;
-use crate::widgets::{Look, button, switch};
+use crate::widgets::{Look, button, clickable, switch};
 use fhrg_runtime::{
     Command, DemoChoice, FindingKind, Key, LinkState, REPOSITORY, Settings, Severity, Snapshot,
     Units, validate_port,
@@ -36,6 +36,13 @@ pub enum Page {
 }
 
 impl Page {
+    /// What one looks at, what one plays with, what one sets up.
+    const GROUPS: [&[Self]; 3] = [
+        &[Self::Drive, Self::ShiftPoints, Self::Engine],
+        &[Self::Simulator],
+        &[Self::Connection, Self::Output, Self::Settings],
+    ];
+
     pub const ALL: [Self; 7] = [
         Self::Drive,
         Self::ShiftPoints,
@@ -122,6 +129,12 @@ impl Shell {
                     this.configure(cx, |s| s.shifting.shift_bias = value);
                 }
             }),
+            // A key pressed elsewhere is not meant for us.
+            cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.stop_capture(cx);
+                }
+            }),
         ];
         Self {
             demo: s.demo.map_or_else(DemoChoice::default, |d| DemoChoice {
@@ -176,7 +189,15 @@ impl Shell {
         cx.notify();
     }
 
+    fn stop_capture(&mut self, cx: &mut Context<Self>) {
+        if self.s.capturing.take().is_some() {
+            self.send(Command::CancelCapture);
+            cx.notify();
+        }
+    }
+
     pub fn go(&mut self, page: Page, cx: &mut Context<Self>) {
+        self.stop_capture(cx);
         self.page = page;
         cx.notify();
     }
@@ -288,31 +309,10 @@ impl Shell {
                     .text_size(px(21.))
                     .child(w.app_name),
             )
-            .child(div().id("pages").role(Role::TabList).flex().flex_col().gap(px(2.)).children(
-                Page::ALL.into_iter().enumerate().map(|(i, page)| {
-                    let selected = page == self.page;
-                    div()
-                        .id(("page", i))
-                        .role(Role::Tab)
-                        .aria_label(page.title(w))
-                        .aria_selected(selected)
-                        .tab_index(0)
-                        .px_2()
-                        .py(px(7.))
-                        .rounded(theme::RADIUS)
-                        .border_1()
-                        .border_color(gpui::transparent_black())
-                        .focus_visible(|s| s.border_color(theme::accent()))
-                        .cursor_pointer()
-                        .font_weight(FontWeight::MEDIUM)
-                        .map(|d| match selected {
-                            true => d.bg(theme::raised()),
-                            false => d
-                                .text_color(theme::text_muted())
-                                .hover(|s| s.text_color(theme::text()).bg(theme::ground())),
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
-                        .child(page.title(w))
+            .child(div().id("pages").role(Role::TabList).flex().flex_col().gap_4().children(
+                Page::GROUPS.map(|group| {
+                    let tabs = group.iter().map(|page| self.tab(*page, cx));
+                    div().flex().flex_col().gap(px(2.)).children(tabs.collect::<Vec<_>>())
                 }),
             ))
             .child(div().flex_1())
@@ -347,6 +347,25 @@ impl Shell {
             .into_any_element()
     }
 
+    fn tab(&self, page: Page, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let title = page.title(self.lang().words());
+        let selected = page == self.page;
+        clickable(("page", page as usize), title.into(), Role::Tab)
+            .aria_selected(selected)
+            .px_2()
+            .py(px(7.))
+            .rounded(theme::RADIUS)
+            .font_weight(FontWeight::MEDIUM)
+            .map(|d| match selected {
+                true => d.bg(theme::raised()),
+                false => d
+                    .text_color(theme::text_soft())
+                    .hover(|s| s.text_color(theme::text()).bg(theme::ground())),
+            })
+            .on_click(cx.listener(move |this, _, _, cx| this.go(page, cx)))
+            .child(title)
+    }
+
     /// The one thing worth an interruption, above every page.
     fn banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let lang = self.lang();
@@ -360,7 +379,7 @@ impl Shell {
                 .px_6()
                 .py_2()
                 .min_h(px(54.))
-                .bg(theme::raised())
+                .bg(theme::deep())
                 .child(div().flex_none().size(px(8.)).rounded_full().bg(color))
                 .child(div().flex_1().min_w_0().child(text))
         };
@@ -384,19 +403,14 @@ impl Shell {
             );
         }
         if let Some(demo) = self.s.demo {
-            let name = |list: Vec<(&'static str, &'static str)>, id: &str| {
-                list.into_iter().find(|(i, _)| *i == id).map_or("", |(_, name)| name)
-            };
-            let vehicle = name(fhrg_runtime::demo_vehicles(), demo.vehicle);
-            let scenario = name(fhrg_runtime::demo_scenarios(), demo.scenario);
-            let vehicle = lang.vehicle(demo.vehicle, vehicle);
-            let scenario = lang.scenario(demo.scenario, scenario);
+            let mut vehicles = fhrg_runtime::demo_vehicles().into_iter();
+            let name = vehicles.find(|(id, _)| *id == demo.vehicle).map_or("", |(_, name)| name);
             return Some(
-                row(theme::good(), lang.simulating(&vehicle, &scenario))
+                row(theme::good(), lang.simulating(&lang.vehicle(demo.vehicle, name)))
                     .child(button(
                         "end-demo",
                         w.end_simulation,
-                        Look::Quiet,
+                        Look::Plain,
                         cx.listener(|this, _, _, _| this.send(Command::StopDemo)),
                     ))
                     .into_any_element(),
@@ -407,21 +421,24 @@ impl Shell {
             && self.page != Page::Connection
         {
             let (page, label) = match f.kind {
-                FindingKind::OutputNotReady(_) => (Page::Output, w.open_output),
+                FindingKind::OutputNotReady(_) | FindingKind::PadVisible { .. } => {
+                    (Page::Output, w.open_output)
+                }
                 _ => (Page::Connection, w.open_connection),
             };
             let go = cx.listener(move |this, _, _, cx| this.go(page, cx));
             return Some(
-                row(theme::alarm(), lang.finding(f).0)
-                    .when(self.page != page, |d| d.child(button("solve", label, Look::Primary, go)))
+                row(severity_color(f.severity), lang.finding(f).0)
+                    .when(self.page != page, |d| d.child(button("solve", label, Look::Plain, go)))
                     .into_any_element(),
             );
         }
         let version = self.s.update.as_ref()?;
+        let url = format!("{REPOSITORY}/releases/tag/{version}");
         Some(
             row(theme::good(), lang.update(version))
-                .child(button("download", w.download, Look::Primary, |_, _, cx| {
-                    cx.open_url(&format!("{REPOSITORY}/releases/latest"));
+                .child(button("download", w.download, Look::Plain, move |_, _, cx| {
+                    cx.open_url(&url);
                 }))
                 .into_any_element(),
         )
@@ -461,6 +478,15 @@ impl Render for Shell {
                     .children(self.banner(cx))
                     .child(div().flex_1().min_h_0().child(page)),
             )
+    }
+}
+
+pub fn severity_color(severity: Severity) -> gpui::Rgba {
+    match severity {
+        Severity::Ok => theme::good(),
+        Severity::Info => theme::text_muted(),
+        Severity::Warning => theme::accent(),
+        Severity::Error => theme::alarm(),
     }
 }
 

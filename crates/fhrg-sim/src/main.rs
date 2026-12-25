@@ -2,8 +2,8 @@
 
 use fhrg_core::{Config, Controller, DriveMode, GearboxChoice, GearboxKind, Request};
 use fhrg_sim::run::{Game, Simulation, familiarise, perfect_launch, simulate};
-use fhrg_sim::{fleet, report, scenario};
-use fhrg_telemetry::{Frame, RecordingReader};
+use fhrg_sim::{fleet, recording, report, scenario};
+use fhrg_telemetry::Frame;
 use std::error::Error;
 use std::net::UdpSocket;
 use std::time::{Duration, Instant};
@@ -16,12 +16,13 @@ Test bench for the shift logic
   fhrg-bench run <car> <scenario> [options]
       Drive one scenario and print every gear change.
   fhrg-bench matrix [options]
-      Drive every car through every scenario.
+      Drive every car through every scenario. Fails if one does what no car may.
   fhrg-bench udp <car> <scenario> [--to 127.0.0.1:8000] [options]
       Send the drive as Forza telemetry in real time, to try the app without the
       game. The simulated car shifts with its own controller.
-  fhrg-bench replay <file.fhrec> [options]
-      Feed a recording to the controller and print what it would do.
+  fhrg-bench replay <file.fhrec.gz> [options]
+      Feed a recording to the controller and print what it would do. It starts
+      with the settings and the learned cars of the app that made it.
 
 Options
   --mode normal|sport|eco|manual   shift program (default normal)
@@ -102,7 +103,7 @@ fn real_main() -> Result<()> {
     match words.as_slice() {
         ["list"] => list(),
         ["run", car, scenario] => run(car, scenario, &o)?,
-        ["matrix"] => matrix(&o),
+        ["matrix"] => matrix(&o)?,
         ["udp", car, scenario] => udp(car, scenario, &o)?,
         ["replay", file] => replay(file, &o)?,
         [] | ["help"] => print!("{USAGE}"),
@@ -163,23 +164,31 @@ fn run(car: &str, id: &str, o: &Options) -> Result<()> {
     Ok(())
 }
 
-fn matrix(o: &Options) {
+fn matrix(o: &Options) -> Result<()> {
     println!("{}", report::MATRIX_HEADER);
     // One thread per car; joined in order, so the report stays sorted.
-    std::thread::scope(|scope| {
+    let complaints: u32 = std::thread::scope(|scope| {
         let jobs: Vec<_> = fleet()
             .into_iter()
             .map(|v| scope.spawn(move || matrix_of(&v, o.game, o.cfg, o.cold)))
             .collect();
-        for job in jobs {
-            print!("{}", job.join().unwrap_or_else(|_| "a simulation crashed\n".into()));
-        }
+        let print = |job: std::thread::ScopedJoinHandle<'_, (String, u32)>| {
+            let (text, complaints) =
+                job.join().unwrap_or_else(|_| ("a simulation crashed\n".into(), 1));
+            print!("{text}");
+            complaints
+        };
+        jobs.into_iter().map(print).sum()
     });
+    match complaints {
+        0 => Ok(()),
+        n => Err(format!("{n} of these drives went wrong, look for \"<--\"").into()),
+    }
 }
 
-fn matrix_of(v: &fhrg_sim::Vehicle, game: Game, cfg: Config, cold: bool) -> String {
+fn matrix_of(v: &fhrg_sim::Vehicle, game: Game, cfg: Config, cold: bool) -> (String, u32) {
     let known = if cold { None } else { familiarise(v, game, cfg) };
-    let mut out = String::new();
+    let (mut out, mut complaints) = (String::new(), 0);
     for s in scenario::scenarios() {
         let (id, duration) = (s.id, s.duration);
         let result = simulate(v, s, game, cfg, known.clone());
@@ -188,9 +197,13 @@ fn matrix_of(v: &fhrg_sim::Vehicle, game: Game, cfg: Config, cold: bool) -> Stri
             let score = 100.0 * result.metrics.distance / perfect_launch(v, duration);
             out += &format!("  {score:.1} % of perfect");
         }
+        if let Some(complaint) = result.metrics.complaint() {
+            out += &format!("  <-- {complaint}");
+            complaints += 1;
+        }
         out.push('\n');
     }
-    out
+    (out, complaints)
 }
 
 fn udp(car: &str, id: &str, o: &Options) -> Result<()> {
@@ -227,13 +240,37 @@ fn udp(car: &str, id: &str, o: &Options) -> Result<()> {
 }
 
 fn replay(file: &str, o: &Options) -> Result<()> {
-    let input = std::io::BufReader::new(std::fs::File::open(file)?);
-    let mut controller = Controller::new(o.cfg);
+    let (mut notes, records) = recording::open(file.as_ref())?;
+    if o.cold {
+        notes.cars.clear();
+    }
+    // What the command line asks for wins.
+    let default = Config::default();
+    if o.cfg.mode != default.mode {
+        notes.shifting.mode = o.cfg.mode;
+    }
+    if o.cfg.gearbox != default.gearbox {
+        notes.shifting.gearbox = o.cfg.gearbox;
+    }
+    if o.cfg.shift_bias != default.shift_bias {
+        notes.shifting.shift_bias = o.cfg.shift_bias;
+    }
+    if !notes.version.is_empty() {
+        println!("Recorded by version {} with {:?}", notes.version, notes.shifting);
+    }
+    let mut controller = notes.controller();
     let mut csv = String::from("time,speed_kmh,rpm,gear,target,throttle,brake,reason\n");
     let mut gear = None;
     let mut last_request = f64::NEG_INFINITY;
-    for record in RecordingReader::new(input)? {
-        let (ms, packet) = record?;
+    for record in records {
+        // The end is missing if the app was killed. The rest is still good.
+        let (ms, packet) = match record {
+            Ok(record) => record,
+            Err(e) => {
+                println!("The recording breaks off: {e}");
+                break;
+            }
+        };
         let now = f64::from(ms) / 1000.0;
         let f = match Frame::parse(&packet) {
             Ok(f) => f,

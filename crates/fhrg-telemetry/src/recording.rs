@@ -1,20 +1,29 @@
 //! Telemetry recordings: raw datagrams with their arrival time.
 //!
 //! Users can attach a recording to a bug report and it replays bit-for-bit in
-//! the test bench. Format: the magic, then `u32 millis, u16 len, len bytes`
-//! per datagram, little endian.
+//! the test bench. Format: the magic, `u32 len, len bytes` of notes, then
+//! `u32 millis, u16 len, len bytes` per datagram, all little endian. Version 1
+//! had no notes.
 
 use std::io::{self, Read, Write};
 
-const MAGIC: &[u8; 8] = b"FHREC\0\0\x01";
+const MAGIC: &[u8; 7] = b"FHREC\0\0";
+const VERSION: u8 = 2;
 
 pub struct RecordingWriter<W: Write> {
     out: W,
 }
 
 impl<W: Write> RecordingWriter<W> {
-    pub fn new(mut out: W) -> io::Result<Self> {
+    /// `notes` say how the recording came about, in whatever form the reader
+    /// expects.
+    pub fn new(mut out: W, notes: &str) -> io::Result<Self> {
+        let len = u32::try_from(notes.len())
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "notes too long"))?;
         out.write_all(MAGIC)?;
+        out.write_all(&[VERSION])?;
+        out.write_all(&len.to_le_bytes())?;
+        out.write_all(notes.as_bytes())?;
         Ok(Self { out })
     }
 
@@ -35,16 +44,35 @@ impl<W: Write> RecordingWriter<W> {
 
 pub struct RecordingReader<R: Read> {
     input: R,
+    notes: String,
 }
 
 impl<R: Read> RecordingReader<R> {
     pub fn new(mut input: R) -> io::Result<Self> {
+        let invalid = |what| io::Error::new(io::ErrorKind::InvalidData, what);
         let mut magic = [0; 8];
         input.read_exact(&mut magic)?;
-        if &magic != MAGIC {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "not an FHRG recording"));
+        let mut notes = String::new();
+        match magic.strip_prefix(MAGIC) {
+            Some([1]) => {}
+            Some(&[VERSION]) => {
+                let mut len = [0; 4];
+                input.read_exact(&mut len)?;
+                let len = u32::from_le_bytes(len).into();
+                // Not allocated in advance: the length may be nonsense.
+                if input.by_ref().take(len).read_to_string(&mut notes)? as u64 != len {
+                    return Err(io::ErrorKind::UnexpectedEof.into());
+                }
+            }
+            Some(_) => return Err(invalid("a recording of a newer version")),
+            None => return Err(invalid("not an FHRG recording")),
         }
-        Ok(Self { input })
+        Ok(Self { input, notes })
+    }
+
+    /// Empty for recordings of version 1.
+    pub fn notes(&self) -> &str {
+        &self.notes
     }
 }
 
@@ -75,21 +103,33 @@ mod tests {
 
     #[test]
     fn round_trip() {
-        let mut w = RecordingWriter::new(Vec::new()).unwrap();
+        let mut w = RecordingWriter::new(Vec::new(), "a red car").unwrap();
         w.push(0, b"abc").unwrap();
         w.push(16, b"").unwrap();
         let bytes = w.finish().unwrap();
-        let got: Vec<_> = RecordingReader::new(&bytes[..]).unwrap().map(Result::unwrap).collect();
+        let reader = RecordingReader::new(&bytes[..]).unwrap();
+        assert_eq!(reader.notes(), "a red car");
+        let got: Vec<_> = reader.map(Result::unwrap).collect();
         assert_eq!(got, [(0, b"abc".to_vec()), (16, vec![])]);
     }
 
     #[test]
+    fn reads_the_first_version() {
+        let bytes = b"FHREC\0\0\x01\x05\0\0\0\x02\0hi";
+        let reader = RecordingReader::new(&bytes[..]).unwrap();
+        assert_eq!(reader.notes(), "");
+        assert_eq!(reader.map(Result::unwrap).collect::<Vec<_>>(), [(5, b"hi".to_vec())]);
+    }
+
+    #[test]
     fn truncated_recording_reports_an_error() {
-        let mut w = RecordingWriter::new(Vec::new()).unwrap();
+        let mut w = RecordingWriter::new(Vec::new(), "").unwrap();
         w.push(0, b"abc").unwrap();
         let bytes = w.finish().unwrap();
         let mut r = RecordingReader::new(&bytes[..bytes.len() - 1]).unwrap();
         assert!(r.next().unwrap().is_err());
-        assert!(RecordingReader::new(&b"nonsense"[..]).is_err());
+        for bad in [&b"nonsense"[..], b"FHREC\0\0\x03", b"FHREC\0\0\x02\xff\xff\xff\xffx"] {
+            assert!(RecordingReader::new(bad).is_err());
+        }
     }
 }

@@ -246,6 +246,85 @@ impl Plot {
     }
 }
 
+/// The engine speed as a strip: ticks above, the gear changes ahead below.
+pub struct RevStrip {
+    pub max: f32,
+    pub limit: f32,
+    pub now: Option<f32>,
+    /// Engine speed at which the gear is left, and what to write there.
+    pub down: Option<(f32, SharedString)>,
+    pub up: Option<(f32, SharedString)>,
+}
+
+impl RevStrip {
+    pub const HEIGHT: f32 = 68.0;
+    /// Its top and its height.
+    const TRACK: (f32, f32) = (22.0, 18.0);
+
+    pub fn render(self) -> impl IntoElement {
+        canvas(|_, _, _| {}, move |bounds, _, window, cx| self.paint(bounds, window, cx))
+            .w_full()
+            .h(px(Self::HEIGHT))
+    }
+
+    fn paint(&self, area: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
+        let axis = Axis::new(self.max, 9.0, 1.0, "");
+        let at = |rpm: f32| area.left() + area.size.width * axis.at(rpm).clamp(0.0, 1.0);
+        let (top, height) = (area.top() + px(Self::TRACK.0), px(Self::TRACK.1));
+        let bar = |from: f32, to: f32| Bounds {
+            origin: point(at(from), top),
+            size: size(at(to) - at(from), height),
+        };
+        window.paint_quad(fill(bar(0.0, axis.max), theme::deep()));
+        window.paint_quad(fill(bar(self.limit, axis.max), theme::faded(theme::alarm(), 0.55)));
+        if let Some(now) = self.now {
+            let color = if now < self.limit { theme::quiet() } else { theme::alarm() };
+            window.paint_quad(fill(bar(0.0, now), color));
+        }
+        for rpm in axis.ticks() {
+            for (i, part) in [0.0, 0.5].into_iter().enumerate() {
+                let rpm = rpm + part * axis.step;
+                let long = px(if i == 0 { 5. } else { 3. });
+                if rpm <= axis.max {
+                    let origin = point(at(rpm) - px(0.5), top - long);
+                    let tick = Bounds { origin, size: size(px(1.), long) };
+                    window.paint_quad(fill(tick, theme::quiet()));
+                }
+            }
+            let p = point(at(rpm), top - px(4.));
+            write(window, cx, number(rpm), p, theme::text_muted(), Anchor::Above);
+        }
+
+        // The names point away from each other, so that they never meet.
+        for (mark, anchor) in [(&self.down, Anchor::Left), (&self.up, Anchor::Right)] {
+            let Some((rpm, name)) = mark else { continue };
+            let x = at(*rpm);
+            let mut path = PathBuilder::fill();
+            path.move_to(point(x, top + height));
+            path.line_to(point(x - px(6.), top + height + px(9.)));
+            path.line_to(point(x + px(6.), top + height + px(9.)));
+            path.close();
+            if let Ok(path) = path.build() {
+                window.paint_path(path, theme::text());
+            }
+            let text = shape(window, name.clone(), theme::text()).width();
+            let y = top + height + px(14.);
+            let (x, anchor) = match anchor {
+                Anchor::Right if x + px(10.) + text > area.right() => (x - px(10.), Anchor::Left),
+                Anchor::Left if x - px(10.) - text < area.left() => (x + px(10.), Anchor::Right),
+                Anchor::Left => (x - px(10.), anchor),
+                _ => (x + px(10.), anchor),
+            };
+            write(window, cx, name.clone(), point(x, y), theme::text(), anchor);
+        }
+        if let Some(now) = self.now {
+            let origin = point(at(now) - px(2.), top - px(3.));
+            let needle = Bounds { origin, size: size(px(4.), height + px(6.)) };
+            window.paint_quad(fill(needle, theme::accent()).corner_radii(px(2.)));
+        }
+    }
+}
+
 /// Groups thousands the way both languages do.
 pub fn number(v: f32) -> SharedString {
     let n = v.round() as i64;

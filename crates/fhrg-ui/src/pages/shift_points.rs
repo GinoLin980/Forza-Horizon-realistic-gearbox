@@ -3,7 +3,7 @@ use crate::chart::{Anchor, Axis, Plot};
 use crate::shell::Shell;
 use crate::theme;
 use crate::widgets::{
-    Choice, Look, button, heading, help, page, section, segmented, stepper, switch,
+    Choice, LESS_MORE, Look, button, heading, help, page, section, segmented, stepper, switch,
 };
 use fhrg_runtime::{Command, DriveMode, GearboxChoice, GearboxKind, ShiftMapRow};
 use gpui::{
@@ -138,12 +138,12 @@ fn choices(shell: &Shell, cx: &mut Context<Shell>) -> Div {
         .gap_6()
         .child(
             section(w.driving_mode)
-                .child(segmented("mode", modes.into()))
+                .child(segmented("mode", w.driving_mode, modes.into()))
                 .child(help(lang.mode_help(now.mode))),
         )
         .child(
             section(w.gearbox)
-                .child(segmented("gearbox", kinds.into()))
+                .child(segmented("gearbox", w.gearbox, kinds.into()))
                 .child(help(w.gearbox_help)),
         )
 }
@@ -184,6 +184,8 @@ fn tuning(shell: &Shell, cx: &mut Context<Shell>) -> Div {
         )
         .child(div().flex().items_center().gap_4().child(w.manual_hold).child(stepper(
             "hold",
+            w.manual_hold,
+            LESS_MORE,
             lang.seconds(now.manual_hold),
             less,
             more,

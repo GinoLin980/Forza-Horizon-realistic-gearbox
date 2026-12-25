@@ -33,7 +33,7 @@ use std::fmt;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The address to enter in the game while this is running. TEST-NET-1 is set
 /// aside for documentation, so no real computer has it.
@@ -163,6 +163,10 @@ impl Reflector {
     /// a moment later.
     pub fn start(port: u16) -> Result<Self, FixError> {
         validate_port(port)?;
+        if cfg!(windows) && !has_driver_files() {
+            // No need to bother anybody with an administrator prompt.
+            return Err(FixError::Reflect(ReflectError::FilesMissing));
+        }
         let mut reflector = Self::open().map_err(|e| FixError::System(e.to_string()))?;
         let control = reflector.control_port().map_err(|e| FixError::System(e.to_string()))?;
         reflector.process = Some(start_helper(HelperCommand::Reflect {
@@ -200,6 +204,20 @@ impl Reflector {
             }
         }
         self.status
+    }
+
+    /// Waits until the driver works, or has failed.
+    pub fn wait_until_running(&mut self, patience: Duration) -> Result<(), FixError> {
+        let end = Instant::now() + patience;
+        loop {
+            match self.status().state {
+                ReflectState::Running => return Ok(()),
+                ReflectState::Failed(error) => return Err(FixError::Reflect(error)),
+                ReflectState::Stopped => return Err(FixError::Reflect(ReflectError::HelperFailed)),
+                ReflectState::Starting if Instant::now() >= end => return Err(FixError::Timeout),
+                ReflectState::Starting => std::thread::sleep(Duration::from_millis(50)),
+            }
+        }
     }
 
     fn read_reports(&mut self) {
@@ -326,13 +344,14 @@ pub(crate) fn run_helper(port: u16, parent: u32, control: u16, nonce: u64) -> Re
     let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| e.to_string())?;
     socket.connect((Ipv4Addr::LOCALHOST, control)).map_err(|e| e.to_string())?;
 
-    // Reflected packets come from outside as far as the firewall can tell.
-    // Should this fail, the counters will tell the user.
-    if crate::doctor::firewall_state(port).is_none_or(|s| s.blocked || !s.allows_reflected) {
-        let _ = crate::doctor::allow_telemetry(port);
-    }
     match divert::Divert::start(port) {
         Ok(divert) => {
+            // Reflected packets come from outside as far as the firewall can
+            // tell. Should this fail, the counters will tell the user.
+            let state = crate::doctor::firewall_state(port);
+            if state.is_none_or(|s| s.blocked || !s.allows_reflected) {
+                let _ = crate::doctor::allow_telemetry(port);
+            }
             let result = report_until_stopped(&socket, nonce, || divert.status(), parent_is_gone);
             drop(divert);
             result.map_err(|e| e.to_string())
@@ -393,7 +412,6 @@ fn as_inbound(flags: u32) -> u32 {
 mod tests {
     use super::*;
     use std::thread;
-    use std::time::Instant;
 
     fn packet(source: [u8; 4], destination: [u8; 4]) -> Vec<u8> {
         let mut p = vec![

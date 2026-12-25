@@ -108,9 +108,7 @@ fn does_not_hunt() {
         for s in scenario::scenarios() {
             let id = s.id;
             let m = simulate(v, s, Game::default(), Config::default(), known.clone()).metrics;
-            assert!(m.hunting <= 2, "{} {id}: {}", v.id, m.hunting);
-            assert!(m.limiter_time < 4.0, "{} {id}: limiter {:.1} s", v.id, m.limiter_time);
-            assert!(m.lugging_time < 1.5, "{} {id}: lugging {:.1} s", v.id, m.lugging_time);
+            assert_eq!(m.complaint(), None, "{} {id}: {m:?}", v.id);
         }
     });
 }

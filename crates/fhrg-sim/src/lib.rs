@@ -7,6 +7,7 @@
 
 pub mod fleet;
 pub mod metrics;
+pub mod recording;
 pub mod report;
 pub mod run;
 pub mod scenario;

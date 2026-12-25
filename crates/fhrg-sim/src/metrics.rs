@@ -40,6 +40,23 @@ impl Metrics {
         Self { limiter: v.limiter, lug, top: v.top(), ..Self::default() }
     }
 
+    /// What no car may do in any situation, if it did.
+    pub fn complaint(&self) -> Option<&'static str> {
+        if self.reversed > 0 {
+            Some("reverse")
+        } else if self.over_revs > 0 {
+            Some("over the limiter")
+        } else if self.hunting > 2 {
+            Some("hunting")
+        } else if self.limiter_time >= 4.0 {
+            Some("stuck at the limiter")
+        } else if self.lugging_time >= 1.5 {
+            Some("lugging")
+        } else {
+            None
+        }
+    }
+
     pub fn observe(&mut self, b: &Body, dt: f32) {
         self.distance = self.distance.max(b.distance);
         self.top_speed = self.top_speed.max(b.speed);

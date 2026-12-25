@@ -28,8 +28,12 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp target/release/forza-gearbox.exe forza-gearbox.exe
-          sha256sum forza-gearbox.exe > forza-gearbox.exe.sha256
+          name="forza-gearbox-$GITHUB_REF_NAME-windows-x64"
+          mkdir "$name"
+          cp target/release/forza-gearbox.exe LICENSE "$name"
+          .github/third-party-licenses.sh > "$name/THIRD-PARTY-LICENSES.txt"
+          7z a -bso0 "$name.zip" "$name"
+          sha256sum "$name.zip" > "$name.zip.sha256"
           case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; *) pre= ;; esac
           gh release create "$GITHUB_REF_NAME" --draft $pre --generate-notes \
-            forza-gearbox.exe forza-gearbox.exe.sha256
+            "$name.zip" "$name.zip.sha256"

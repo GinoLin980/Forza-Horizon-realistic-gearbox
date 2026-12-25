@@ -1,12 +1,15 @@
 use crate::shell::{Shell, TEST_DELAY, key_name};
 use crate::theme;
 use crate::widgets::{
-    Choice, Look, button, fact, help, option_row, page, section, segmented, stepper, switch,
+    BACK_FORTH, Choice, LESS_MORE, Look, button, fact, help, option_row, page, radio_group,
+    section, segmented, stepper, switch,
 };
-use fhrg_runtime::{BackendKind, Command, HOLD_MS, Health, KeySlot, OutputConfig, VJoyLayout};
+use fhrg_runtime::{
+    BackendKind, Command, HOLD_MS, Health, KeySlot, OutputConfig, PadButton, VJoyLayout,
+};
 use gpui::{
-    AnyElement, App, ClickEvent, Context, Div, IntoElement, ParentElement, Styled, Window, div,
-    prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, IntoElement, ParentElement, SharedString, Styled,
+    Window, div, prelude::*, px,
 };
 
 const VJOY: &str = "https://github.com/BrunnerInnovation/vJoy/releases";
@@ -37,17 +40,18 @@ fn ways(shell: &Shell, cx: &mut Context<Shell>) -> Div {
         (BackendKind::VJoy, w.vjoy_help),
         (BackendKind::GamepadProxy, w.proxy_help),
     ];
-    section(w.how_to_shift).gap_1().children(ways.into_iter().enumerate().map(
-        |(i, (kind, detail))| {
-            option_row(
-                ("way", i),
-                lang.backend(kind),
-                detail,
-                kind == now,
-                cx.listener(move |this, _, _, cx| this.configure(cx, |s| s.output.backend = kind)),
-            )
-        },
-    ))
+    let rows = ways.into_iter().enumerate().map(|(i, (kind, detail))| {
+        option_row(
+            ("way", i),
+            lang.backend(kind),
+            detail,
+            kind == now,
+            cx.listener(move |this, _, _, cx| this.configure(cx, |s| s.output.backend = kind)),
+        )
+    });
+    let rows = rows.collect::<Vec<_>>();
+    section(w.how_to_shift)
+        .child(radio_group("ways", w.how_to_shift).flex().flex_col().gap_1().children(rows))
 }
 
 fn details(shell: &Shell, cx: &mut Context<Shell>) -> Div {
@@ -58,12 +62,20 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> Div {
     let state = fact(w.state, lang.health(health));
     let hold = row(w.hold_time).child(stepper(
         "hold-ms",
+        w.hold_time,
+        LESS_MORE,
         format!("{} ms", out.hold_ms),
         adjust(cx, -10, change_hold),
         adjust(cx, 10, change_hold),
     ));
-    let missing = matches!(health, Health::DriverMissing | Health::DeviceMissing);
-    let column = div().flex().flex_col().gap_4().child(state);
+    let missing = *health == Health::DriverMissing;
+    let hide = matches!(health, Health::PadVisible { installed: false });
+    let advice = lang.health_help(health, out.backend);
+    let column = div()
+        .flex()
+        .flex_col()
+        .gap_4()
+        .child(div().flex().flex_col().gap_2().child(state).children(advice.map(help)));
     match out.backend {
         BackendKind::Keyboard | BackendKind::Null => column
             .child(key_row(shell, KeySlot::ShiftUp, cx))
@@ -97,23 +109,28 @@ fn details(shell: &Shell, cx: &mut Context<Shell>) -> Div {
                 .when(missing, |d| d.child(link("get-vjoy", w.get_vjoy, VJOY)))
                 .child(row(w.device).child(stepper(
                     "device",
+                    w.device,
+                    BACK_FORTH,
                     lang.device(out.vjoy_device),
                     adjust(cx, -1, change_device),
                     adjust(cx, 1, change_device),
                 )))
-                .child(row(w.buttons).child(segmented("layout", choices)))
+                .child(row(w.buttons).child(segmented("layout", w.buttons, choices)))
                 .child(hold)
         }
         BackendKind::GamepadProxy => column
-            .when(missing, |d| {
+            .when(missing || hide, |d| {
                 d.child(
-                    div().flex().gap_2().child(link("get-vigem", w.get_vigem, VIGEM)).child(link(
-                        "get-hidhide",
-                        w.get_hidhide,
-                        HIDHIDE,
-                    )),
+                    div()
+                        .flex()
+                        .gap_2()
+                        .when(missing, |d| d.child(link("get-vigem", w.get_vigem, VIGEM)))
+                        .child(link("get-hidhide", w.get_hidhide, HIDHIDE)),
                 )
             })
+            .child(pad_row(shell, "pad-up", w.shift_up, out.proxy.up, change_pad_up, cx))
+            .child(pad_row(shell, "pad-down", w.shift_down, out.proxy.down, change_pad_down, cx))
+            .child(help(w.pad_help))
             .child(hold),
     }
 }
@@ -139,6 +156,41 @@ fn change_device(out: &mut OutputConfig, by: i32) {
     out.vjoy_device = (i32::from(out.vjoy_device) + by).clamp(1, 16) as u8;
 }
 
+fn change_pad_up(out: &mut OutputConfig, by: i32) {
+    out.proxy.up = next_button(out.proxy.up, out.proxy.down, by);
+}
+
+fn change_pad_down(out: &mut OutputConfig, by: i32) {
+    out.proxy.down = next_button(out.proxy.down, out.proxy.up, by);
+}
+
+/// The one after or before `now`, skipping the one that is taken.
+fn next_button(now: PadButton, taken: PadButton, by: i32) -> PadButton {
+    let all = PadButton::ALL;
+    let at = all.iter().position(|b| *b == now).unwrap_or(0) as i32;
+    let step = |n: i32| all[(at + n * by).rem_euclid(all.len() as i32) as usize];
+    if step(1) == taken { step(2) } else { step(1) }
+}
+
+fn pad_row(
+    shell: &Shell,
+    id: &'static str,
+    name: &'static str,
+    button: PadButton,
+    change: fn(&mut OutputConfig, i32),
+    cx: &mut Context<Shell>,
+) -> Div {
+    let label = shell.lang().pad_button(button);
+    row(name).child(stepper(
+        id,
+        name,
+        BACK_FORTH,
+        label,
+        adjust(cx, -1, change),
+        adjust(cx, 1, change),
+    ))
+}
+
 fn row(name: &'static str) -> Div {
     div().flex().flex_wrap().items_center().justify_between().gap_3().child(name)
 }
@@ -153,7 +205,7 @@ pub fn key_row(shell: &Shell, slot: KeySlot, cx: &mut Context<Shell>) -> Div {
     let w = lang.words();
     let waiting = shell.s.capturing == Some(slot);
     let key = shell.s.settings.key(slot);
-    let label = if waiting { w.press_a_key.into() } else { key_name(key, w) };
+    let label: SharedString = if waiting { w.press_a_key.into() } else { key_name(key, w) };
     let look = if waiting { Look::Primary } else { Look::Plain };
     let id = match slot {
         KeySlot::ShiftUp => 0usize,
@@ -166,18 +218,10 @@ pub fn key_row(shell: &Shell, slot: KeySlot, cx: &mut Context<Shell>) -> Div {
         div()
             .flex()
             .gap_2()
-            .when(optional && key.is_some() && !waiting, |d| {
-                d.child(button(
-                    ("remove-key", id),
-                    w.remove,
-                    Look::Quiet,
-                    cx.listener(move |this, _, _, cx| this.configure(cx, |s| s.assign(slot, None))),
-                ))
-            })
             .child(
                 button(
                     ("key", id),
-                    label,
+                    label.clone(),
                     look,
                     cx.listener(move |this, _, window, cx| {
                         // Otherwise the new key would press this button as well.
@@ -191,9 +235,22 @@ pub fn key_row(shell: &Shell, slot: KeySlot, cx: &mut Context<Shell>) -> Div {
                         cx.notify();
                     }),
                 )
+                .aria_label(format!("{}: {label}", lang.key_slot(slot)))
                 .min_w(px(110.))
                 .text_center(),
-            ),
+            )
+            // Its place stays, so that the keys are in line.
+            .when(optional, |d| {
+                let remove = button(
+                    ("remove-key", id),
+                    w.remove,
+                    Look::Quiet,
+                    cx.listener(move |this, _, _, cx| this.configure(cx, |s| s.assign(slot, None))),
+                )
+                .aria_label(format!("{}: {}", w.remove, lang.key_slot(slot)));
+                let shown = key.is_some() && !waiting;
+                d.child(div().w(px(84.)).when(shown, |d| d.child(remove)))
+            }),
     )
 }
 
@@ -238,4 +295,20 @@ fn test(shell: &Shell, cx: &mut Context<Shell>) -> Div {
             shell.test_in().map(|s| div().text_color(theme::accent()).child(lang.pressing_in(s))),
         )
         .child(help(if bound_in_game { w.bind_help } else { w.test_help }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_two_buttons_of_a_pad_stay_apart() {
+        let (mut up, down) = (PadButton::ALL[0], PadButton::ALL[1]);
+        for by in [1, -1] {
+            for _ in 0..PadButton::ALL.len() * 2 {
+                up = next_button(up, down, by);
+                assert_ne!(up, down);
+            }
+        }
+    }
 }

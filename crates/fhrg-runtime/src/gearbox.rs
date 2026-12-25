@@ -2,8 +2,8 @@ use crate::bench::{Demo, DemoChoice};
 use crate::monitor::{Facts, Monitor};
 use crate::settings::{KeySlot, Settings};
 use crate::snapshot::{
-    CarView, EngineView, GearView, Link, LinkState, Notice, NoticeKind, OutputView, ShiftBy,
-    ShiftRecord, Snapshot,
+    CarView, EngineView, ForwardError, GearView, Link, LinkState, Notice, NoticeKind, OutputView,
+    ShiftBy, ShiftRecord, Snapshot,
 };
 use crate::store::{self, Saver};
 use crate::update;
@@ -11,12 +11,15 @@ use fhrg_core::{Config, Controller, DriveMode, Fault, GearboxChoice, Request, Sh
 use fhrg_platform::doctor::{Fix, FixError, ShiftFault};
 use fhrg_platform::game::{GameWatch, Gate};
 use fhrg_platform::keys::{HotkeyWatcher, Key, capture_pressed};
-use fhrg_platform::net::{BindError, Listener, Relay, Scope, is_probe};
-use fhrg_platform::output::{GateFn, Outcome, OutputConfig, OutputWorker, Shift, TEST_ID};
-use fhrg_platform::paths;
-use fhrg_telemetry::{Frame, RecordingWriter};
-use std::fs::{self, File};
-use std::io::{self, BufWriter};
+use fhrg_platform::net::{BindError, Listener, Relay, RelayError, Scope, is_probe};
+use fhrg_platform::output::{
+    GateFn, Outcome, OutputConfig, OutputError, OutputWorker, Shift, TEST_ID,
+};
+use fhrg_platform::paths::{self, Claim};
+use fhrg_sim::recording::{self, Notes, Recorder};
+use fhrg_telemetry::Frame;
+use std::fs;
+use std::io;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -63,17 +66,24 @@ pub struct Options {
     /// Where settings are kept. `None` for the usual place.
     pub dir: Option<PathBuf>,
     pub demo: Option<DemoChoice>,
+    /// How long to wait for another copy of the program to end.
+    pub patience: Duration,
 }
 
 /// The running gearbox. Dropping it saves everything and releases all keys.
 pub struct Runtime {
     commands: Option<Sender<Command>>,
     thread: Option<JoinHandle<()>>,
+    /// Given back after the last file is written, see [`Drop`].
+    _claim: Claim,
 }
 
 impl Runtime {
     /// Starts working at once. `publish` is called on the gearbox thread up to
     /// 60 times a second and must not block.
+    ///
+    /// Fails with [`io::ErrorKind::AlreadyExists`] if the program is running
+    /// already: two of them would press every key twice.
     pub fn start(
         options: Options,
         publish: impl FnMut(Snapshot) + Send + 'static,
@@ -87,12 +97,15 @@ impl Runtime {
         output: impl FnOnce(OutputConfig, GateFn) -> OutputWorker + Send + 'static,
         publish: impl FnMut(Snapshot) + Send + 'static,
     ) -> io::Result<Self> {
+        let dir = options.dir.unwrap_or_else(paths::config_dir);
+        let claim = paths::claim(&dir, options.patience).ok_or(io::ErrorKind::AlreadyExists)?;
+        let demo = options.demo;
         let (commands, inbox) = mpsc::channel();
         let thread = thread::Builder::new().name("gearbox".into()).spawn(move || {
             // The simulator cannot move between threads, so all is built here.
-            Gearbox::new(options, output, Box::new(publish)).run(&inbox);
+            Gearbox::new(dir, demo, output, Box::new(publish)).run(&inbox);
         })?;
-        Ok(Self { commands: Some(commands), thread: Some(thread) })
+        Ok(Self { commands: Some(commands), thread: Some(thread), _claim: claim })
     }
 
     pub fn send(&self, command: Command) {
@@ -120,6 +133,10 @@ const SAVE_CARS: f64 = 20.0;
 const LIVE: f64 = 0.7;
 /// How long to leave the game alone after it could not be reached.
 const HOLD_OFF: f64 = 0.3;
+/// How long something foreign on our port is worth mentioning.
+const FOREIGN: Duration = Duration::from_secs(5);
+/// How long to wait for a key to assign.
+const CAPTURE: Duration = Duration::from_secs(10);
 const MAP_ROWS: usize = 21;
 const MAX_SHIFTS: usize = 40;
 
@@ -244,7 +261,7 @@ impl Seat {
 
 struct Recording {
     path: Arc<PathBuf>,
-    out: RecordingWriter<BufWriter<File>>,
+    out: Recorder,
     since: Instant,
 }
 
@@ -279,12 +296,13 @@ struct Gearbox {
     listening_since: Instant,
     bind_again: f64,
     relay: Option<Relay>,
-    relay_error: Option<String>,
+    relay_error: Option<ForwardError>,
     packets: u64,
     last_packet: Option<Instant>,
     sender: Option<IpAddr>,
     race_on: Option<bool>,
-    wrong_size: Option<usize>,
+    /// Size of the last packet nobody could read, and when it came.
+    foreign: Option<(usize, Instant)>,
     rate: Rate,
 
     seat: Seat,
@@ -293,11 +311,10 @@ struct Gearbox {
     output: OutputWorker,
     next_id: u64,
     hold_off: f64,
-    last_error: Option<Arc<str>>,
+    last_error: Option<OutputError>,
 
     hotkeys: HotkeyWatcher<KeySlot>,
-    /// What to assign, and whether all keys have been up since.
-    capture: Option<(KeySlot, bool)>,
+    capture: Option<Capture>,
 
     monitor: Monitor,
     watch: GameWatch,
@@ -311,16 +328,26 @@ struct Gearbox {
     should_quit: bool,
 }
 
+/// Waiting for a key to assign.
+#[derive(Clone, Copy)]
+struct Capture {
+    slot: KeySlot,
+    since: Instant,
+    /// Whether all keys have been up since. The one that was pressed to get
+    /// here may still be down.
+    released: bool,
+}
+
 /// Whether the user asked, and what came out.
 type UpdateCheck = (bool, Result<Option<String>, ()>);
 
 impl Gearbox {
     fn new(
-        options: Options,
+        dir: PathBuf,
+        demo: Option<DemoChoice>,
         output: impl FnOnce(OutputConfig, GateFn) -> OutputWorker,
         publish: Box<dyn FnMut(Snapshot) + Send>,
     ) -> Self {
-        let dir = options.dir.unwrap_or_else(paths::config_dir);
         let loaded = store::load(&dir);
         let settings = loaded.settings;
         let watch = GameWatch::new(settings.game_exe.clone());
@@ -341,7 +368,7 @@ impl Gearbox {
             last_packet: None,
             sender: None,
             race_on: None,
-            wrong_size: None,
+            foreign: None,
             rate: Rate::default(),
             seat,
             demo: None,
@@ -365,13 +392,13 @@ impl Gearbox {
             settings: Arc::new(settings),
         };
         this.open_relay();
-        for path in loaded.set_aside {
-            this.notify(NoticeKind::FileSetAside(path));
+        if !loaded.set_aside.is_empty() {
+            this.notify(NoticeKind::FilesSetAside(loaded.set_aside));
         }
         if this.settings.check_for_updates {
             this.check_for_updates(false);
         }
-        if let Some(choice) = options.demo {
+        if let Some(choice) = demo {
             this.command(Command::StartDemo(choice));
         }
         this
@@ -438,7 +465,9 @@ impl Gearbox {
                 self.demo = Demo::new(choice, self.now()).map(|demo| (demo, seat));
             }
             Command::StopDemo => self.demo = None,
-            Command::Capture(slot) => self.capture = Some((slot, false)),
+            Command::Capture(slot) => {
+                self.capture = Some(Capture { slot, since: Instant::now(), released: false });
+            }
             Command::CancelCapture => self.capture = None,
             Command::StartRecording => self.start_recording(),
             Command::StopRecording => self.stop_recording(),
@@ -459,6 +488,11 @@ impl Gearbox {
         self.saver.settings(&new);
         if (old.port, old.scope) != (new.port, new.scope) {
             self.bind();
+        }
+        if old.port != new.port && self.monitor.report().reflecting {
+            // It would need another administrator prompt, so ask first.
+            self.monitor.stop_reflecting();
+            self.notify(NoticeKind::ReflectStopped);
         }
         if (old.port, &old.forward_to) != (new.port, &new.forward_to) {
             self.open_relay();
@@ -529,7 +563,7 @@ impl Gearbox {
         self.last_packet = None;
         self.sender = None;
         self.race_on = None;
-        self.wrong_size = None;
+        self.foreign = None;
         self.bind_again = self.now() + REBIND;
     }
 
@@ -541,7 +575,13 @@ impl Gearbox {
         }
         match Relay::new(&self.settings.forward_to, self.settings.port) {
             Ok(relay) => self.relay = Some(relay),
-            Err(e) => self.relay_error = Some(e.to_string()),
+            Err(e) => {
+                self.relay_error = Some(match e {
+                    RelayError::Loop(addr) => ForwardError::OurOwnAddress(addr),
+                    RelayError::BadTarget(addr) => ForwardError::BadTarget(addr),
+                    RelayError::Io(e) => ForwardError::System(e.to_string()),
+                });
+            }
         }
     }
 
@@ -586,7 +626,7 @@ impl Gearbox {
                     self.sender = Some(from.ip());
                     count += 1;
                 }
-                Err(_) => self.wrong_size = Some(len),
+                Err(_) => self.foreign = Some((len, Instant::now())),
             }
             // Never let a flood of packets keep us from everything else.
             if count >= 64 {
@@ -598,7 +638,7 @@ impl Gearbox {
         let Some(frame) = newest else { return };
         self.packets += u64::from(count);
         self.last_packet = Some(Instant::now());
-        self.wrong_size = None;
+        self.foreign = None;
         self.race_on = Some(frame.is_race_on);
         if frame.is_race_on && self.demo.take().is_some() {
             // The game is more interesting than the simulator.
@@ -642,8 +682,8 @@ impl Gearbox {
                 self.notify(match result.outcome {
                     Outcome::Sent => NoticeKind::TestSent,
                     Outcome::Failed(e) => NoticeKind::TestFailed(e),
-                    Outcome::Stale => NoticeKind::TestFailed(String::new()),
-                    Outcome::Blocked(_) => NoticeKind::TestFailed(String::new()),
+                    Outcome::Stale => NoticeKind::TestDropped,
+                    Outcome::Blocked(gate) => NoticeKind::TestBlocked(gate),
                 });
                 continue;
             }
@@ -652,7 +692,7 @@ impl Gearbox {
                     self.last_error = None;
                     continue;
                 }
-                Outcome::Failed(e) => self.last_error = Some(e.into()),
+                Outcome::Failed(e) => self.last_error = Some(e),
                 Outcome::Blocked(_) | Outcome::Stale => {}
             }
             // Not the game's fault, so it must not count as a missed shift.
@@ -666,8 +706,13 @@ impl Gearbox {
     // Keys
 
     fn read_keys(&mut self) {
-        let Some((slot, released)) = self.capture else {
+        let Some(Capture { slot, since, released }) = self.capture else {
             for slot in self.hotkeys.poll() {
+                // Elsewhere these are ordinary keys. A figure typed into a form
+                // must not change how the car shifts.
+                if !matches!(self.watch.gate(), Gate::Open | Gate::NeedsElevation) {
+                    continue;
+                }
                 match slot {
                     KeySlot::Mode(mode) => self.command(Command::SetMode(mode)),
                     KeySlot::Toggle => self.command(Command::SetEnabled(!self.enabled)),
@@ -676,10 +721,15 @@ impl Gearbox {
             }
             return;
         };
+        if since.elapsed() > CAPTURE {
+            self.capture = None;
+            return;
+        }
+        // These switch to another window, or were meant to.
+        let leaves = |key: Key| matches!(key.name(), "Left Alt" | "Right Alt" | "Tab");
         match capture_pressed() {
-            // The key that was pressed to get here may still be down.
-            None => self.capture = Some((slot, true)),
-            Some(_) if !released => {}
+            None => self.capture = Some(Capture { slot, since, released: true }),
+            Some(key) if !released || leaves(key) => {}
             Some(key) => {
                 self.capture = None;
                 if Some(key) != "Escape".parse::<Key>().ok() {
@@ -698,10 +748,16 @@ impl Gearbox {
             return;
         }
         let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
-        let path = self.dir.join("recordings").join(format!("telemetry-{stamp}.fhrec"));
+        let path =
+            self.dir.join("recordings").join(format!("telemetry-{stamp}.{}", recording::EXTENSION));
+        let notes = Notes {
+            version: crate::VERSION.into(),
+            shifting: *self.seat.controller.config(),
+            cars: self.seat.controller.profiles(),
+        };
         let open = || -> io::Result<_> {
             fs::create_dir_all(path.parent().unwrap_or(&self.dir))?;
-            RecordingWriter::new(BufWriter::new(File::create(&path)?))
+            Recorder::create(&path, &notes)
         };
         match open() {
             Ok(out) => {
@@ -766,6 +822,14 @@ impl Gearbox {
         }
     }
 
+    /// Size of what arrives instead of telemetry. A single stray packet is
+    /// soon forgotten, and does not matter as long as the game sends.
+    fn wrong_size(&self) -> Option<usize> {
+        let (size, at) = self.foreign?;
+        let is_live = self.last_packet.is_some_and(|t| t.elapsed().as_secs_f64() < LIVE);
+        (at.elapsed() < FOREIGN && !is_live).then_some(size)
+    }
+
     fn link_state(&self) -> LinkState {
         if self.demo.is_some() {
             return LinkState::Demo;
@@ -773,7 +837,7 @@ impl Gearbox {
         if let Err(e) = &self.listener {
             return LinkState::PortError(e.clone());
         }
-        match (self.last_packet, self.wrong_size) {
+        match (self.last_packet, self.wrong_size()) {
             (_, Some(size)) => LinkState::WrongFormat(size),
             (None, _) => LinkState::Waiting,
             (Some(t), _) if t.elapsed().as_secs_f64() > LIVE => LinkState::Silent,
@@ -798,7 +862,7 @@ impl Gearbox {
             listening_since: self.listening_since,
             packets: self.packets,
             last_packet: self.last_packet,
-            wrong_size: self.wrong_size,
+            wrong_size: self.wrong_size(),
             race_on: self.race_on,
             health: health.clone(),
             backend: self.settings.output.backend,
@@ -840,7 +904,7 @@ impl Gearbox {
             addresses: report.addresses,
             reflecting: report.reflecting,
             demo: self.demo.as_ref().map(|(demo, _)| demo.view()),
-            capturing: self.capture.map(|(slot, _)| slot),
+            capturing: self.capture.map(|c| c.slot),
             recording: self.recording.as_ref().map(|r| r.path.clone()),
             cars_known: self.cars_known,
             update: self.update.clone(),

@@ -80,7 +80,7 @@ fn curves(shell: &Shell, cx: &mut Context<Shell>) -> Div {
         .child(
             div()
                 .flex()
-                .gap_5()
+                .gap_8()
                 .child(chart("torque", w.torque, "Nm", &torque, cx))
                 .child(chart("power", w.power, unit, &power, cx)),
         )

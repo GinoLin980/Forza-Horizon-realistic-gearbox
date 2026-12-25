@@ -7,20 +7,10 @@
 
 use crate::paths::{config_dir, write_atomic};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-
-/// A gamepad as HidHide lists it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Gamepad {
-    pub name: String,
-    pub connected: bool,
-    /// Everything to hide so that no trace of it remains.
-    pub instances: Vec<String>,
-}
 
 #[derive(Clone, Debug)]
 pub struct HidHide {
@@ -39,11 +29,6 @@ impl HidHide {
             .into_iter()
             .find(|p| p.is_file())
             .map(|cli| Self { cli })
-    }
-
-    /// The gamepads HidHide knows about.
-    pub fn gamepads(&self) -> io::Result<Vec<Gamepad>> {
-        self.run(&["--dev-gaming"]).map(|json| parse_gamepads(&json))
     }
 
     /// Whether hiding is switched on. The device list has no effect otherwise.
@@ -171,25 +156,46 @@ fn restore_with(cloak: &impl Cloak, file: &Path) {
     }
 }
 
-/// Keeps devices hidden for as long as it lives, then restores what was there.
+/// Why the game can still see the real gamepad.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum HideError {
+    NotInstalled,
+    /// Mostly because the configuration window of HidHide is open: the driver
+    /// talks to one program at a time.
+    Failed(String),
+}
+
+/// Keeps gamepads hidden for as long as it lives, then restores what was there.
+#[derive(Default)]
 pub(super) struct Hidden {
-    _hiding: Option<Hiding<HidHide>>,
+    hiding: Option<Hiding<HidHide>>,
+    instances: Vec<String>,
+}
+
+impl Hidden {
+    /// Hides these as well. A pad that went away stays on the list, since it
+    /// may come back.
+    pub fn add(&mut self, instances: &[String]) -> Result<(), HideError> {
+        let known = |i: &&String| self.instances.iter().any(|k| k.eq_ignore_ascii_case(i));
+        let new: Vec<_> = instances.iter().filter(|i| !known(i)).cloned().collect();
+        if new.is_empty() {
+            return Ok(());
+        }
+        let hidhide = HidHide::find().ok_or(HideError::NotInstalled)?;
+        let all = [&self.instances[..], &new].concat();
+        // Undone first, so that there is one way back for all of them.
+        self.hiding = None;
+        self.instances.clear();
+        let hiding = Hiding::start(hidhide, &all, undo_file());
+        self.hiding = Some(hiding.map_err(|e| HideError::Failed(e.to_string()))?);
+        self.instances = all;
+        Ok(())
+    }
 }
 
 struct Hiding<C: Cloak> {
     cloak: C,
     file: PathBuf,
-}
-
-impl Hidden {
-    /// Best effort: a pad that is not hidden is a nuisance, not a failure.
-    pub fn new(instances: &[String]) -> Self {
-        if instances.is_empty() {
-            return Self { _hiding: None };
-        }
-        let start = |cloak| Hiding::start(cloak, instances, undo_file()).ok();
-        Self { _hiding: HidHide::find().and_then(start) }
-    }
 }
 
 impl<C: Cloak> Hiding<C> {
@@ -212,34 +218,40 @@ impl<C: Cloak> Drop for Hiding<C> {
     }
 }
 
-/// `[{ "friendlyName": …, "devices": [{ "present": …, "…InstancePath": … }] }]`
-fn parse_gamepads(json: &str) -> Vec<Gamepad> {
-    let Ok(Value::Array(containers)) = serde_json::from_str(json) else { return Vec::new() };
-    containers
-        .iter()
-        .map(|container| {
-            let devices = container["devices"].as_array().map(Vec::as_slice).unwrap_or_default();
-            let mut instances = Vec::<String>::new();
-            for device in devices {
-                for key in [
-                    "deviceInstancePath",
-                    "xusbDeviceInstancePath",
-                    "baseContainerDeviceInstancePath",
-                ] {
-                    let path = device[key].as_str().unwrap_or_default();
-                    if !path.is_empty() && !instances.iter().any(|i| i.eq_ignore_ascii_case(path)) {
-                        instances.push(path.into());
-                    }
-                }
-            }
-            Gamepad {
-                name: container["friendlyName"].as_str().unwrap_or_default().trim().into(),
-                connected: devices.iter().any(|d| d["present"] == true),
-                instances,
-            }
-        })
-        .filter(|pad| !pad.instances.is_empty())
-        .collect()
+/// `\\?\HID#VID_045E&PID_02FF&IG_00#8&1#{…}` is how the system names an open
+/// device. What HidHide wants is `HID\VID_045E&PID_02FF&IG_00\8&1`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn instance_path(name: &str) -> Option<String> {
+    let name = name.strip_prefix(r"\\?\").or_else(|| name.strip_prefix(r"\??\"))?;
+    let (path, class) = name.rsplit_once('#')?;
+    class.starts_with('{').then(|| path.replace('#', r"\"))
+}
+
+/// What to hide so that no trace of a gamepad remains. `chain` is a device and
+/// what it is connected to, one after the other. Empty if it is no gamepad that
+/// speaks XInput, or a virtual one.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn traces(chain: &[String]) -> Vec<String> {
+    let chain: Vec<_> = chain.iter().map(|c| c.to_ascii_uppercase()).collect();
+    // Microsoft marks every interface of such a gamepad this way.
+    let speaks_xinput = |path: &str| path.contains("IG_");
+    if !chain.first().is_some_and(|c| speaks_xinput(c)) {
+        return Vec::new();
+    }
+    let mut traces = vec![chain[0].clone()];
+    let mut rest = chain[1..].iter();
+    let mut parent = rest.next();
+    // Up to the USB device itself, but not to the hub it is plugged into.
+    while let Some(path) = parent.filter(|p| p.starts_with(r"USB\VID_")) {
+        let is_interface = speaks_xinput(path);
+        traces.push(path.clone());
+        parent = rest.next();
+        if !is_interface {
+            break;
+        }
+    }
+    // Hardware hangs off a hub, the pads of ViGEm off a device made up by software.
+    if parent.is_some_and(|p| p.starts_with(r"ROOT\")) { Vec::new() } else { traces }
 }
 
 /// One `--dev-hide "path"` per line.
@@ -256,32 +268,57 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
-    #[test]
-    fn collects_every_path_of_a_pad() {
-        let json = r#" [ { "friendlyName" : "Controller (Xbox One For Windows)" , "devices" : [
-            { "present" : true ,
-              "gamingDevice" : true ,
-              "deviceInstancePath" : "HID\\VID_045E&PID_02FF&IG_00\\8&1", "xusbDeviceInstancePath" : "USB\\VID_045E&PID_02EA\\1" ,
-              "baseContainerDeviceInstancePath" : "USB\\VID_045E&PID_02EA\\1" } ] },
-            { "friendlyName" : "Ghost", "devices" : [ ] } ] "#;
-        assert_eq!(
-            parse_gamepads(json),
-            [Gamepad {
-                name: "Controller (Xbox One For Windows)".into(),
-                connected: true,
-                instances: vec![
-                    r"HID\VID_045E&PID_02FF&IG_00\8&1".into(),
-                    r"USB\VID_045E&PID_02EA\1".into(),
-                ],
-            }]
-        );
+    fn chain(paths: &[&str]) -> Vec<String> {
+        paths.iter().map(|p| p.to_string()).collect()
     }
 
     #[test]
-    fn survives_unexpected_output() {
-        for text in ["", "null", "[1, {}]", "Unhandled exception"] {
-            assert!(parse_gamepads(text).is_empty(), "{text}");
+    fn reads_device_names() {
+        let name =
+            r"\\?\HID#VID_045E&PID_02FF&IG_00#8&1&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}";
+        assert_eq!(instance_path(name).unwrap(), r"HID\VID_045E&PID_02FF&IG_00\8&1&0&0000");
+        for other in ["", r"\\?\HID", r"C:\a#b#c", r"\\?\HID#A#B"] {
+            assert_eq!(instance_path(other), None, "{other}");
         }
+    }
+
+    #[test]
+    fn finds_every_trace_of_a_pad() {
+        // Xbox One and later: an interface in between.
+        let one = chain(&[
+            r"HID\VID_045E&PID_02FF&IG_00\8&1",
+            r"USB\VID_045E&PID_02FF&IG_00\00&00&1",
+            r"USB\VID_20D6&PID_2001\0001",
+            r"USB\ROOT_HUB30\4&1",
+        ]);
+        assert_eq!(traces(&one), one[..3]);
+        // Xbox 360, on a hub that has a vendor of its own.
+        let old = chain(&[
+            r"HID\VID_045E&PID_028E&IG_00\7&2",
+            r"USB\VID_045E&PID_028E\114F",
+            r"USB\VID_05E3&PID_0608\5&3",
+        ]);
+        assert_eq!(traces(&old), old[..2]);
+        // Bluetooth: the radio stays visible.
+        let radio = chain(&[
+            r"HID\{00001812-0000-1000-8000-00805F9B34FB}&DEV&VID_045E&PID_0B13&IG_00\9&4",
+            r"BTHLEDEVICE\{00001812}\8&5",
+        ]);
+        assert_eq!(traces(&radio), radio[..1]);
+    }
+
+    #[test]
+    fn leaves_wheels_and_virtual_pads_alone() {
+        let wheel =
+            chain(&[r"HID\VID_046D&PID_C266\7&2", r"USB\VID_046D&PID_C266\1", r"USB\ROOT_HUB30\4"]);
+        assert!(traces(&wheel).is_empty());
+        let vigem = chain(&[
+            r"HID\VID_045E&PID_028E&IG_00\2&1",
+            r"USB\VID_045E&PID_028E\01",
+            r"ROOT\SYSTEM\0002",
+        ]);
+        assert!(traces(&vigem).is_empty());
+        assert!(traces(&[]).is_empty());
     }
 
     #[test]
@@ -292,7 +329,11 @@ mod tests {
 
     #[test]
     fn hiding_nothing_needs_nothing() {
-        assert!(Hidden::new(&[])._hiding.is_none());
+        let mut hidden = Hidden::default();
+        assert_eq!(hidden.add(&[]), Ok(()));
+        assert!(hidden.hiding.is_none());
+        #[cfg(not(windows))]
+        assert_eq!(hidden.add(&["HID\\PAD".into()]), Err(HideError::NotInstalled));
     }
 
     #[derive(Clone, Default)]
