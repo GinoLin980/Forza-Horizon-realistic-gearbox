@@ -192,6 +192,27 @@ fn swapped_keys_select_reverse_once_at_most() {
     assert!(d.gear() >= 2, "{:?}", d.shifts);
 }
 
+#[test]
+fn a_hanging_game_does_not_swap_the_keys_back() {
+    let foot: Foot = |t, _| match t % 10.0 {
+        ..7.0 => gas(0.5),
+        _ => Pedals { brake: 0.5, ..Pedals::default() },
+    };
+    let mut d = Drive::new(&car("sedan"), None, Game::default(), foot)
+        .with(Incident::ManualShift { at: 9.0, up: true })
+        .with(Incident::Freeze { at: 12.0, lasting: 0.6 });
+    d.swapped = true;
+    d.until(29.0);
+    assert_eq!(d.reversed(), 1, "{:?}", d.shifts);
+
+    // Fixed in a menu during which nothing arrives.
+    d.sim.incidents.push(Incident::Freeze { at: 29.0, lasting: 8.0 });
+    d.until(37.0);
+    d.swapped = false;
+    d.until(47.0);
+    assert!(d.gear() >= 2, "{:?}", d.shifts);
+}
+
 /// The last gear is no broken key, not even in a car with a single one.
 #[test]
 fn top_speed_is_not_a_fault() {
@@ -239,6 +260,20 @@ fn kicks_down_after_snow() {
     }
 }
 
+/// Lifting for a moment on a loose surface is no reason to try the gear again
+/// that has just spun the wheels.
+#[test]
+fn lifting_on_dirt_does_not_shift_all_the_time() {
+    let foot: Foot =
+        |t, _| Pedals { grip: 0.55, lateral_g: 0.4, ..gas(if t % 2.0 < 1.5 { 1.0 } else { 0.1 }) };
+    for id in ["tuned", "racer", "hothatch"] {
+        let v = car(id);
+        let mut d = Drive::new(&v, known(&v), Game::default(), foot);
+        d.until(60.0);
+        assert!(d.shifts.len() <= 12, "{id}: {:?}", d.shifts);
+    }
+}
+
 #[test]
 fn does_not_overrun_the_engine_downhill() {
     let foot: Foot = |t, car| match t {
@@ -254,6 +289,30 @@ fn does_not_overrun_the_engine_downhill() {
             assert!(revs < 1.04 || d.gear() == v.top(), "{id}: {revs:.2} {:?}", d.shifts);
         }
     }
+}
+
+/// The menu is where the player assigns the missing keys. Some games send
+/// zeroed frames there, others nothing at all.
+#[test]
+fn goes_on_as_soon_as_the_keys_work() {
+    let foot: Foot = |t, _| if t < 100.0 { gas(0.6) } else { gas(1.0) };
+    each_car(|v| {
+        if v.top() < 2 {
+            return;
+        }
+        for profile in [None, known(v)] {
+            for dead in [45.0, 120.0, 240.0] {
+                let (at, lasting) = (dead - 8.0, 8.0);
+                for menu in [Incident::Menu { at, lasting }, Incident::Freeze { at, lasting }] {
+                    let mut d = Drive::new(v, profile.clone(), Game::default(), foot)
+                        .with(Incident::KeysLost { at: 0.0, lasting: dead })
+                        .with(menu);
+                    d.until(dead + 15.0);
+                    assert!(d.gear() > 1, "{} {menu:?}: {:?}", v.id, d.shifts);
+                }
+            }
+        }
+    });
 }
 
 #[test]

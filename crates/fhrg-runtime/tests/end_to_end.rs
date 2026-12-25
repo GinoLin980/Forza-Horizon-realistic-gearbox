@@ -1,9 +1,12 @@
 //! The whole program against a simulated game: real sockets, real threads,
 //! real time.
 
+use fhrg_platform::doctor::Fix;
 use fhrg_platform::game::Gate;
 use fhrg_platform::net::{Listener, Scope};
-use fhrg_platform::output::{Health, OutputError, OutputWorker, Shift, ShiftOutput};
+use fhrg_platform::output::{
+    BackendKind, Health, OutputError, OutputWorker, Shift, ShiftOutput, VJoyLayout,
+};
 use fhrg_runtime::{
     Command, DemoChoice, DriveMode, LinkState, Options, Phase, Runtime, Settings, ShiftBy, Snapshot,
 };
@@ -205,6 +208,27 @@ fn strangers_and_menus_are_told_apart() {
     thread::sleep(Duration::from_millis(300));
     let s = rig.latest.lock().unwrap().clone().unwrap();
     assert_eq!(s.link.state, LinkState::NotDriving);
+}
+
+/// "Swap the keys" has to swap those in use, and leave the others alone.
+#[test]
+fn swaps_the_buttons_that_shift() {
+    let rig = Rig::new("swap", 20_910, Settings::default());
+    let mut settings = (*rig.wait_for("a start", |_| true).settings).clone();
+    settings.output.vjoy_layout = VJoyLayout::Sequential { up: 14, down: 13 };
+    for backend in [BackendKind::Keyboard, BackendKind::VJoy, BackendKind::GamepadProxy] {
+        settings.output.backend = backend;
+        rig.send(Command::Configure(Box::new(settings.clone())));
+        rig.wait_for("the settings", |s| *s.settings == settings);
+        rig.send(Command::Repair(Fix::SwapShiftKeys));
+        let o = &mut settings.output;
+        match backend {
+            BackendKind::VJoy => o.vjoy_layout = VJoyLayout::Sequential { up: 13, down: 14 },
+            BackendKind::GamepadProxy => std::mem::swap(&mut o.proxy.up, &mut o.proxy.down),
+            _ => std::mem::swap(&mut o.key_up, &mut o.key_down),
+        }
+        rig.wait_for("swapped buttons", |s| *s.settings == settings);
+    }
 }
 
 #[test]

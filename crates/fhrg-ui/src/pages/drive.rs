@@ -80,11 +80,10 @@ fn revs(shell: &Shell) -> Option<RevStrip> {
         let down = at(shift_speed(&s.map, Way::Down, i, signals.throttle));
         // A braking driver is above the point for an upshift, but it is not
         // coming. Only what lies ahead is worth showing.
-        let (up, down) = if s.status.target == gear {
-            (up.filter(|rpm| *rpm >= signals.rpm), down.filter(|rpm| *rpm <= signals.rpm))
-        } else {
-            (up, down)
-        };
+        // The marker of a change that is coming stays when it is passed.
+        let target = s.status.target;
+        let up = up.filter(|rpm| target > gear || *rpm >= signals.rpm);
+        let down = down.filter(|rpm| target < gear || *rpm <= signals.rpm);
         strip.up = up.map(|rpm| (rpm, lang.up_to(gear + 1).into()));
         strip.down = down.filter(|_| gear > 1).map(|rpm| (rpm, lang.down_to(gear - 1).into()));
     }
@@ -233,7 +232,10 @@ fn chart(shell: &Shell, cx: &mut Context<Shell>) -> Div {
                 .flex()
                 .flex_wrap()
                 .gap_x_5()
-                .child(key(theme::text(), w.legend_plan))
+                .children(
+                    (shell.s.settings.shifting.mode != DriveMode::Manual)
+                        .then(|| key(theme::text(), w.legend_plan)),
+                )
                 .child(key(theme::quiet(), w.legend_gear))
                 .child(now(w.legend_now)),
         )

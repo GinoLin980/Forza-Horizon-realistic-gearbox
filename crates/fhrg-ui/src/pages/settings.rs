@@ -80,7 +80,9 @@ pub fn render(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         w.check_now,
                         Look::Quiet,
                         cx.listener(|this, _, _, _| this.send(Command::CheckForUpdates)),
-                    )),
+                    ))
+                    // The banner may be taken by something more important.
+                    .children(shell.s.update.as_ref().map(|v| div().child(lang.update(v)))),
             )
             .into_any_element(),
         section(w.game_exe)

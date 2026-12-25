@@ -13,7 +13,8 @@ use fhrg_platform::game::{GameWatch, Gate};
 use fhrg_platform::keys::{HotkeyWatcher, Key, capture_pressed};
 use fhrg_platform::net::{BindError, Listener, Relay, RelayError, Scope, is_probe};
 use fhrg_platform::output::{
-    GateFn, Outcome, OutputConfig, OutputError, OutputWorker, Shift, TEST_ID,
+    BackendKind, GateFn, Outcome, OutputConfig, OutputError, OutputWorker, Shift, TEST_ID,
+    VJoyLayout,
 };
 use fhrg_platform::paths::{self, Claim};
 use fhrg_sim::recording::{self, Notes, Recorder};
@@ -534,10 +535,24 @@ impl Gearbox {
         match fix {
             Fix::UsePort(port) => self.change(|s| s.port = port),
             Fix::ListenOnAll => self.change(|s| s.scope = Scope::Any),
-            Fix::SwapShiftKeys => self.change(|s| {
-                let o = &mut s.output;
-                std::mem::swap(&mut o.key_up, &mut o.key_down);
-            }),
+            Fix::SwapShiftKeys => {
+                self.change(|s| {
+                    let o = &mut s.output;
+                    match (o.backend, &mut o.vjoy_layout) {
+                        (BackendKind::GamepadProxy, _) => {
+                            std::mem::swap(&mut o.proxy.up, &mut o.proxy.down);
+                        }
+                        (BackendKind::VJoy, VJoyLayout::Sequential { up, down }) => {
+                            std::mem::swap(up, down);
+                        }
+                        // One button per gear: only the game can change that.
+                        (BackendKind::VJoy, VJoyLayout::DirectGears { .. }) => {}
+                        _ => std::mem::swap(&mut o.key_up, &mut o.key_down),
+                    }
+                });
+                // A new attempt, even if there was nothing to swap here.
+                self.seat.controller.keys_changed();
+            }
             // Nothing this program could do.
             Fix::RestartGame => return self.monitor.look_again(),
             Fix::StartReflect => {
@@ -899,7 +914,16 @@ impl Gearbox {
             },
             output: OutputView {
                 health,
-                gate: if self.demo.is_some() { Gate::Open } else { report.gate },
+                gate: match report.gate {
+                    _ if self.demo.is_some() => Gate::Open,
+                    // Only keys are filtered by rights, see the output worker.
+                    Gate::NeedsElevation
+                        if self.settings.output.backend != BackendKind::Keyboard =>
+                    {
+                        Gate::Open
+                    }
+                    gate => gate,
+                },
                 last_error: self.last_error.clone(),
             },
             settings: self.settings.clone(),

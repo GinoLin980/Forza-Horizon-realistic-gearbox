@@ -73,11 +73,12 @@ jobs:
         if: ${{ !cancelled() }}
         shell: pwsh
         run: ./.github/smoke-test.ps1 target/release/forza-gearbox.exe smoke
-      - name: The licences for a release can be collected
+      - name: Pack it like a release
         shell: bash
         run: |
-          .github/third-party-licenses.sh > licenses.txt
-          grep -q '^gpui 0' licenses.txt && grep -q 'SIL OPEN FONT LICENSE' licenses.txt
+          version=$(sed -n 's/^version = "\(.*\)"\r\?$/\1/p' Cargo.toml | head -1)
+          .github/package.sh "v$version"
+          sha256sum -c forza-gearbox-*.zip.sha256
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -87,4 +88,5 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: forza-gearbox-windows-x64
-          path: target/release/forza-gearbox.exe
+          path: |
+            forza-gearbox-*/

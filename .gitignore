@@ -2,3 +2,5 @@
 **/*.rs.bk
 *.fhrec
 /reports
+*.fhrec.gz
+/forza-gearbox-*

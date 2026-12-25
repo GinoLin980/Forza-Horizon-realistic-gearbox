@@ -86,7 +86,8 @@ pub struct Plot {
 
 const LEFT: f32 = 52.0;
 const RIGHT: f32 = 20.0;
-const TOP: f32 = 26.0;
+/// Room for two rows of text above a limit at the very top.
+const TOP: f32 = 34.0;
 const BOTTOM: f32 = 28.0;
 
 impl Plot {
@@ -185,7 +186,8 @@ impl Plot {
                 Item::Limit { y, name } => {
                     let (a, b) = (place((self.x.min, *y)), place((self.x.max, *y)));
                     stroke(window, &[a, b], theme::alarm().into(), 1.5, true);
-                    let at = a + point(px(6.), px(-3.));
+                    // Above the numbers of the gears, which sit on the line.
+                    let at = a + point(px(6.), px(-19.));
                     let width = shape(window, name.clone(), theme::alarm()).width();
                     write(
                         window,

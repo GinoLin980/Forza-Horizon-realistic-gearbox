@@ -1,7 +1,7 @@
 use crate::config::{Config, DriveMode};
 use crate::driver::DriverModel;
 use crate::engine::EngineMap;
-use crate::handshake::{Event, Fault, Handshake};
+use crate::handshake::{Event, Fault, Handshake, PAUSE};
 use crate::load::RoadLoad;
 use crate::planner::{self, GearEstimate, Plan, Reason, ShiftMap, Situation};
 use crate::profile::{CarKey, CarProfile};
@@ -72,6 +72,8 @@ pub struct LastShift {
 const GAP: f64 = 0.5;
 /// Longest time between two fuel cuts of the same visit to the limiter.
 const BOUNCE: f32 = 0.4;
+/// Seconds without wheelspin after which the road counts as grippy again.
+const GRIPS: f32 = 2.0;
 
 /// The shift program. Feed it every frame; it answers with at most one request.
 pub struct Controller {
@@ -117,6 +119,10 @@ pub struct Controller {
     traction: f32,
     /// Gear that ran out of revs last, and the road speed at that point.
     exhausted: (u8, f32),
+    /// The driver has lifted since then.
+    lifted: bool,
+    /// Seconds since the driven wheels last spun.
+    since_spin: f32,
     /// Seconds spent bouncing off the limiter.
     screaming: f32,
     /// Seconds since the revs last touched the limiter.
@@ -167,6 +173,8 @@ impl Controller {
             top_checks: 0,
             traction: 1.0,
             exhausted: (0, 0.0),
+            lifted: false,
+            since_spin: f32::INFINITY,
             screaming: 0.0,
             since_limit: f32::INFINITY,
             wanted: (0, 0.0),
@@ -256,10 +264,14 @@ impl Controller {
         // In menus the game sends zeroed frames whose gear byte reads
         // "reverse", so this check has to come first.
         if !f.is_race_on || f.engine_max_rpm <= 0.0 {
+            self.doubt_top_gear();
             self.suspend();
             return None;
         }
         if gap > GAP {
+            if gap > PAUSE {
+                self.doubt_top_gear();
+            }
             let mut handshake = self.handshake.clone();
             handshake.interrupted(gap);
             self.suspend();
@@ -330,7 +342,17 @@ impl Controller {
 
     /// The keys were assigned anew: whatever was found out about them is void.
     pub fn keys_changed(&mut self) {
+        self.doubt_top_gear();
         self.handshake = Handshake::default();
+    }
+
+    /// The player had the opportunity to assign the keys. If they never worked,
+    /// neither did the search for the top gear: look again when it matters.
+    fn doubt_top_gear(&mut self) {
+        if self.top_doubtful || !self.handshake.has_worked() {
+            self.top_retry_at = f64::NEG_INFINITY;
+            self.top_checks = 0;
+        }
     }
 
     fn drive(&mut self, s: &Signals, now: f64) -> Option<Request> {
@@ -453,8 +475,11 @@ impl Controller {
             }
         }
         // Spinning wheels use a gear up far below the speed it is good for. Once
-        // the driver has lifted, only the latter counts.
-        if s.throttle < 0.3
+        // the driver has lifted and the wheels grip, only the latter counts.
+        self.since_spin = if spinning { 0.0 } else { self.since_spin + s.dt };
+        self.lifted |= s.throttle < 0.3;
+        if self.lifted
+            && self.since_spin > GRIPS
             && let Some(k) = self.ratios.ratio(self.exhausted.0)
         {
             self.exhausted.1 = self.exhausted.1.max(self.engine.limit() / k * self.radius());
@@ -626,7 +651,10 @@ impl Controller {
     fn on_event(&mut self, e: Option<Event>, now: f64, s: &Signals) {
         match e {
             Some(Event::Confirmed { from, to }) => {
-                self.failed_up = (0, 0);
+                // Braking for a bend says nothing about a gear that is missing.
+                if to > self.failed_up.0 {
+                    self.failed_up = (0, 0);
+                }
                 if std::mem::take(&mut self.top_doubtful) {
                     self.ratios.set_top(None);
                 }
@@ -678,6 +706,7 @@ impl Controller {
             self.shifted_up_at = now;
             if self.sent_reason == Reason::Limiter {
                 self.exhausted = (from, s.speed);
+                self.lifted = false;
             }
         } else {
             // Back again already? Then the upshift was a mistake, unless the
@@ -769,6 +798,7 @@ impl Controller {
         self.failed_up = (0, 0);
         self.traction = 1.0;
         self.exhausted = (0, 0.0);
+        self.since_spin = f32::INFINITY;
         self.screaming = 0.0;
         self.since_limit = f32::INFINITY;
         self.wanted = (0, 0.0);

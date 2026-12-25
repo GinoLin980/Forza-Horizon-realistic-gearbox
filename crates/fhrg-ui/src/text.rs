@@ -923,7 +923,8 @@ impl Lang {
         if s <= 0.0 {
             return self.pick("Not at all", "不維持").into();
         }
-        self.pick(format!("{s:.0} seconds"), format!("{s:.0} 秒"))
+        let unit = if s.round() == 1.0 { "second" } else { "seconds" };
+        self.pick(format!("{s:.0} {unit}"), format!("{s:.0} 秒"))
     }
 
     pub fn cars_known(self, n: usize) -> String {

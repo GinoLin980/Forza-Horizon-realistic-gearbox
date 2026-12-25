@@ -18,22 +18,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - name: The tag matches the version
-        run: |
-          version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "fhrg-ui") | .version')
-          test "v$version" = "$GITHUB_REF_NAME"
       - run: cargo test --locked
       - run: cargo build --locked --release -p fhrg-ui
       - name: Create the draft
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          .github/package.sh "$GITHUB_REF_NAME"
           name="forza-gearbox-$GITHUB_REF_NAME-windows-x64"
-          mkdir "$name"
-          cp target/release/forza-gearbox.exe LICENSE "$name"
-          .github/third-party-licenses.sh > "$name/THIRD-PARTY-LICENSES.txt"
-          7z a -bso0 "$name.zip" "$name"
-          sha256sum "$name.zip" > "$name.zip.sha256"
           case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; *) pre= ;; esac
           gh release create "$GITHUB_REF_NAME" --draft $pre --generate-notes \
             "$name.zip" "$name.zip.sha256"

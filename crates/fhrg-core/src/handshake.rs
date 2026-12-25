@@ -67,6 +67,8 @@ const TIMEOUT_ACK: f64 = 1.5;
 const TIMEOUT_RISKY: f64 = 2.5;
 /// A reply this late is still ours.
 const LATE: f64 = 3.0;
+/// A longer silence is no hanging game but a menu, where keys can be assigned.
+pub(crate) const PAUSE: f64 = 5.0;
 
 impl Default for Handshake {
     fn default() -> Self {
@@ -206,8 +208,11 @@ impl Handshake {
     /// well, with the key press still waiting in its queue.
     pub fn interrupted(&mut self, gap: f64) {
         let pending = self.pending.map(|p| Pending { sent: p.sent + gap, ..p });
+        // A hanging game does not swap the keys back, a visit to a menu may.
+        let halted = self.halted && gap < PAUSE;
         self.abandon();
         self.pending = pending;
+        self.halted = halted;
     }
 
     /// After a pause, rewind or car change nothing in flight means anything.

@@ -38,6 +38,8 @@ Options
 
 struct Options {
     cfg: Config,
+    /// The options on the command line. A default value may be meant, too.
+    given: Vec<String>,
     game: Game,
     cold: bool,
     csv: Option<String>,
@@ -57,6 +59,7 @@ fn real_main() -> Result<()> {
     let mut words = Vec::new();
     let mut o = Options {
         cfg: Config::default(),
+        given: Vec::new(),
         game: Game::default(),
         cold: false,
         csv: None,
@@ -64,6 +67,7 @@ fn real_main() -> Result<()> {
     };
     let mut args = std::env::args().skip(1);
     while let Some(a) = args.next() {
+        o.given.push(a.clone());
         let mut value = || args.next().ok_or_else(|| format!("{a} needs a value"));
         match a.as_str() {
             "--mode" => {
@@ -245,14 +249,14 @@ fn replay(file: &str, o: &Options) -> Result<()> {
         notes.cars.clear();
     }
     // What the command line asks for wins.
-    let default = Config::default();
-    if o.cfg.mode != default.mode {
+    let is_given = |option: &str| o.given.iter().any(|g| g == option);
+    if is_given("--mode") {
         notes.shifting.mode = o.cfg.mode;
     }
-    if o.cfg.gearbox != default.gearbox {
+    if is_given("--gearbox") {
         notes.shifting.gearbox = o.cfg.gearbox;
     }
-    if o.cfg.shift_bias != default.shift_bias {
+    if is_given("--bias") {
         notes.shifting.shift_bias = o.cfg.shift_bias;
     }
     if !notes.version.is_empty() {
