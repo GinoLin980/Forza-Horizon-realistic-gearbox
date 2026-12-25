@@ -197,7 +197,7 @@ fn matrix_of(v: &fhrg_sim::Vehicle, game: Game, cfg: Config, cold: bool) -> (Str
             let score = 100.0 * result.metrics.distance / perfect_launch(v, duration);
             out += &format!("  {score:.1} % of perfect");
         }
-        if let Some(complaint) = result.metrics.complaint() {
+        if let Some(complaint) = result.metrics.complaint(id) {
             out += &format!("  <-- {complaint}");
             complaints += 1;
         }

@@ -155,7 +155,7 @@ pub(crate) fn plan(s: &Situation, e: &EngineMap, r: &GearRatios, b: &Behaviour) 
             // The faster of now and then: braking lowers the wheel speed, but
             // the shift may complete before it has.
             let rpm = k * wheel.max(wheel_now);
-            let margin = if r.is_known(g) { 1.0 } else { 0.92 };
+            let margin = if r.is_known(g) { 1.0 } else { 0.85 };
             // Under power the revs go on rising: a gear that would run out
             // within moments is not worth two shifts.
             let powered = if s.pedal > 0.3 {
@@ -216,7 +216,9 @@ pub(crate) fn plan(s: &Situation, e: &EngineMap, r: &GearRatios, b: &Behaviour) 
                 // pedal^kick_gamma; if that exceeds what the gear has to offer, the
                 // downshift is already programmed. Solved for power:
                 let hold = s.hold.powf(kick_gamma / (1.0 + kick_gamma)) * (1.03 + 0.08 * s.regret);
-                ((want * (1.0 + reserve)).max(hold), load_lug * 1.15)
+                // The pedal it takes up there also raises the lugging limit.
+                let pressed = (s.hold / est.power.max(0.02)).min(1.0).powf(b.gamma).max(full);
+                ((want * (1.0 + reserve)).max(hold), b.lug * (1.0 + 0.9 * pressed) * 1.15)
             }
             std::cmp::Ordering::Less => (insist, load_lug),
         };

@@ -108,8 +108,8 @@ const TICK: f32 = 0.002;
 pub struct Simulation {
     pub body: Body,
     scenario: Scenario,
-    driver: Driver,
-    incidents: Vec<Incident>,
+    pub driver: Driver,
+    pub incidents: Vec<Incident>,
     game: Game,
     rng: Rng,
     clock: f64,
@@ -171,6 +171,14 @@ impl Simulation {
     pub fn advance(&mut self) -> bool {
         let menu = self.in_menu();
         let mut by_hand = false;
+        let frozen = self.incidents.iter().any(|i| match i {
+            Incident::Freeze { at, lasting } => self.within(*at, *lasting),
+            _ => false,
+        });
+        if frozen {
+            self.clock += f64::from(TICK);
+            return false;
+        }
         if !menu {
             self.body.env = (self.driver)(&self.body, TICK);
             self.body.advance(TICK);

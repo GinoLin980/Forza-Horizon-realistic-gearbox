@@ -70,6 +70,8 @@ pub struct LastShift {
 
 /// Telemetry gaps longer than this restart all filters.
 const GAP: f64 = 0.5;
+/// Longest time between two fuel cuts of the same visit to the limiter.
+const BOUNCE: f32 = 0.4;
 
 /// The shift program. Feed it every frame; it answers with at most one request.
 pub struct Controller {
@@ -106,6 +108,8 @@ pub struct Controller {
     /// Consecutive failed upshifts per gear, to find the top gear.
     failed_up: (u8, u8),
     top_retry_at: f64,
+    /// How often an upshift out of the presumed top gear has been refused.
+    top_checks: u8,
     /// The top gear was concluded before any shift had ever worked, so it may
     /// just as well be a key that is not bound.
     top_doubtful: bool,
@@ -115,6 +119,8 @@ pub struct Controller {
     exhausted: (u8, f32),
     /// Seconds spent bouncing off the limiter.
     screaming: f32,
+    /// Seconds since the revs last touched the limiter.
+    since_limit: f32,
     /// How long the planner has wanted the same change.
     wanted: (u8, f32),
 }
@@ -158,9 +164,11 @@ impl Controller {
             failed_up: (0, 0),
             top_retry_at: f64::NEG_INFINITY,
             top_doubtful: false,
+            top_checks: 0,
             traction: 1.0,
             exhausted: (0, 0.0),
             screaming: 0.0,
+            since_limit: f32::INFINITY,
             wanted: (0, 0.0),
         }
     }
@@ -252,7 +260,10 @@ impl Controller {
             return None;
         }
         if gap > GAP {
+            let mut handshake = self.handshake.clone();
+            handshake.interrupted(gap);
             self.suspend();
+            self.handshake = handshake;
         }
         let dt = if gap.is_finite() { gap.clamp(0.0, 0.1) as f32 } else { 0.0 };
 
@@ -302,7 +313,9 @@ impl Controller {
             }
             gear => {
                 self.status.gear = gear;
-                self.ratios.saw_gear(gear);
+                if self.ratios.saw_gear(gear) {
+                    self.top_checks = 0;
+                }
                 self.drive(&s, now)
             }
         }
@@ -313,6 +326,11 @@ impl Controller {
     pub fn cancel(&mut self) {
         self.handshake.abandon();
         self.status.phase = Phase::Driving;
+    }
+
+    /// The keys were assigned anew: whatever was found out about them is void.
+    pub fn keys_changed(&mut self) {
+        self.handshake = Handshake::default();
     }
 
     fn drive(&mut self, s: &Signals, now: f64) -> Option<Request> {
@@ -353,7 +371,7 @@ impl Controller {
         // A single learned gear that is also the top one: an electric car.
         let up = plan.gear > s.gear;
         if plan.gear == s.gear {
-            self.retry_top_gear(s, now);
+            self.retry_top_gear(s, &sit, now);
             return None;
         }
         if let Some(hold) = self.veto(s, &plan, up, now) {
@@ -418,12 +436,28 @@ impl Controller {
     /// Power that only spins the wheels is not worth a lower gear.
     fn update_traction(&mut self, s: &Signals, now: f64) {
         let spinning = s.drive_slip > 1.0 && s.throttle > 0.3;
-        let left_it = s.rpm < 0.93 * self.engine.limit() || self.handshake.settled(now) < 0.2;
-        if s.throttle < 0.3 || !self.engine.limit_known() || left_it {
+        // Every cut drops the revs by up to 12 % for up to a quarter of a second,
+        // which still counts as time on the limiter once they are back.
+        let since = self.since_limit + s.dt;
+        let just_shifted = self.handshake.settled(now) < 0.2;
+        if s.throttle < 0.3 || !self.engine.limit_known() || just_shifted || s.airborne {
             self.screaming = 0.0;
+            self.since_limit = f32::INFINITY;
         } else if s.rpm > self.engine.upshift_ceiling() {
-            // In between it keeps its value: the rpm bounce.
-            self.screaming += s.dt;
+            self.screaming += if since < BOUNCE { since } else { s.dt };
+            self.since_limit = 0.0;
+        } else {
+            self.since_limit = since;
+            if since > BOUNCE {
+                self.screaming = 0.0;
+            }
+        }
+        // Spinning wheels use a gear up far below the speed it is good for. Once
+        // the driver has lifted, only the latter counts.
+        if s.throttle < 0.3
+            && let Some(k) = self.ratios.ratio(self.exhausted.0)
+        {
+            self.exhausted.1 = self.exhausted.1.max(self.engine.limit() / k * self.radius());
         }
         if spinning && self.engine.is_calibrated() {
             let rolling = (s.speed / (self.radius() * s.wheel_speed).max(0.1)).clamp(0.05, 1.0);
@@ -451,7 +485,8 @@ impl Controller {
             self.hold(Reason::Airborne, now + 0.5);
             return Some(Reason::Airborne);
         }
-        if s.handbrake > 0.1 {
+        // Parked with the handbrake on: get ready to pull away.
+        if s.handbrake > 0.1 && (up || s.speed > 1.0) {
             self.hold(Reason::Handbrake, now + 0.7);
             return Some(Reason::Handbrake);
         }
@@ -469,6 +504,14 @@ impl Controller {
                 let spinning = s.drive_slip > 1.0 && current.rpm < self.engine.rpm_at(0.7);
                 return (spinning && self.screaming < 0.25).then_some(Reason::WheelSlip);
             }
+            // Running away downhill: engine braking ends where the revs do.
+            if s.throttle <= 0.05
+                && s.clutch < 0.05
+                && current.rpm.min(s.rpm) >= self.engine.upshift_ceiling().min(self.engine.limit())
+                && self.wanted.1 > 0.3
+            {
+                return None;
+            }
             if s.drive_slip > 1.0 {
                 return Some(Reason::WheelSlip);
             }
@@ -480,6 +523,10 @@ impl Controller {
             let patience = 1.0 + 2.2 * sport;
             if s.throttle < 0.04 && (self.driver.coasting < patience || s.grade < -0.025) {
                 return Some(Reason::Coasting);
+            }
+            // The foot is coming down: the plan still belongs to the lift before.
+            if s.throttle > self.driver.pedal() + 0.05 {
+                return Some(Reason::Settling);
             }
             if self.driver.since_brake < 0.6 + 1.2 * sport && s.throttle < 0.85 {
                 return Some(Reason::Braking);
@@ -508,6 +555,18 @@ impl Controller {
             if !needed {
                 return Some(self.hold_reason);
             }
+        }
+        // Flooring the pedal afterwards is a new wish. After an upshift by hand
+        // the foot is on its way back anyway, that does not count.
+        let since_hand_up = now - self.shifted_up_at;
+        if now < self.manual_until
+            && self.shifted_up_at > self.shifted_down_at
+            && since_hand_up < 1.0
+        {
+            self.pedal_at_shift = self.pedal_at_shift.max(s.throttle);
+        }
+        if !up && s.throttle > 0.9 && s.throttle - self.pedal_at_shift > 0.3 && plan.gain > 0.25 {
+            self.manual_until = f64::NEG_INFINITY;
         }
         if now < self.manual_until && !at_limit && !stalling {
             return Some(Reason::ManualHold);
@@ -543,17 +602,22 @@ impl Controller {
         }
     }
 
-    /// Sitting on the limiter in the presumed top gear: maybe there is one more
-    /// after all, a missed key press can look like the end of the gearbox.
-    fn retry_top_gear(&mut self, s: &Signals, now: f64) {
-        if self.ratios.top() == Some(s.gear)
-            && s.gear < MAX_GEARS as u8
-            && self.engine.limit_known()
-            && s.rpm > self.engine.limit() * 0.97
-            && s.throttle > 0.9
-            && now > self.top_retry_at
+    /// The presumed top gear may have another one above it: a key press the
+    /// game did not take looks just like the end of the gearbox. Try again
+    /// whenever that gear would be wanted, ever more rarely.
+    fn retry_top_gear(&mut self, s: &Signals, sit: &Situation, now: f64) {
+        if self.ratios.top() != Some(s.gear)
+            || s.gear >= MAX_GEARS as u8
+            || now <= self.top_retry_at
+            || s.throttle < 0.04
+            || s.brake > 0.03
+            || s.lateral_g > 0.3
         {
-            self.top_retry_at = now + 20.0;
+            return;
+        }
+        let mut open = self.ratios.clone();
+        open.set_top(None);
+        if planner::plan(sit, &self.engine, &open, &self.behaviour).gear > s.gear {
             self.failed_up = (s.gear, 1);
             self.ratios.set_top(None);
         }
@@ -582,11 +646,26 @@ impl Controller {
             Some(Event::Missed { from, up: true }) => {
                 self.failed_up =
                     if self.failed_up.0 == from { (from, self.failed_up.1 + 1) } else { (from, 1) };
-                let proven = self.handshake.has_worked();
-                if self.failed_up.1 >= if proven { 2 } else { 3 } {
+                // A single-speed electric car can never prove that the keys work.
+                let electric = self.engine.kind() == EngineKind::Electric;
+                // A gear that has been driven before does not vanish: the key
+                // presses are getting lost, unless the gearbox was swapped.
+                let exists = self.ratios.is_known(from + 1);
+                let proven = self.handshake.has_worked() || (electric && from == 1 && !exists);
+                let needed = match (exists, proven) {
+                    (true, _) => 6,
+                    (_, true) => 2,
+                    _ => 3,
+                };
+                if self.failed_up.1 >= needed {
                     self.ratios.set_top(Some(from));
-                    self.top_doubtful = !proven;
-                    self.top_retry_at = now + 8.0;
+                    self.top_doubtful |= !proven || exists;
+                    // 8 s, 32 s, 2 min, 9 min, 34 min.
+                    self.top_retry_at = now + 8.0 * f64::from(1u32 << (2 * self.top_checks.min(4)));
+                    self.top_checks = self.top_checks.saturating_add(1);
+                    if !self.top_doubtful {
+                        self.handshake.forgive();
+                    }
                     self.failed_up = (0, 0);
                 }
             }
@@ -666,7 +745,10 @@ impl Controller {
         self.regret = [0.0; MAX_GEARS];
         self.top_retry_at = f64::NEG_INFINITY;
         self.top_doubtful = false;
+        self.top_checks = 0;
         if let Some(p) = profile {
+            // Known from before: one check when it matters, the next much later.
+            self.top_checks = 2 * u8::from(p.top_gear.is_some());
             self.ratios.import(&p.ratios, p.top_gear, p.radius);
             self.engine.import(&p.curve, p.limiter);
         }
@@ -688,6 +770,7 @@ impl Controller {
         self.traction = 1.0;
         self.exhausted = (0, 0.0);
         self.screaming = 0.0;
+        self.since_limit = f32::INFINITY;
         self.wanted = (0, 0.0);
         self.status.phase = Phase::Idle;
         self.status.signals = Signals::default();

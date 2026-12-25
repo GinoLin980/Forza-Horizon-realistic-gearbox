@@ -443,6 +443,10 @@ impl Gearbox {
         match command {
             Command::SetEnabled(on) => {
                 self.enabled = on;
+                if on {
+                    // Whatever kept it from shifting, this is a new attempt.
+                    self.seat.controller.keys_changed();
+                }
                 self.apply_shifting();
             }
             Command::SetMode(mode) => self.change(|s| s.shifting.mode = mode),
@@ -500,6 +504,7 @@ impl Gearbox {
         if old.output != new.output {
             self.last_error = None;
             self.output.reconfigure(new.output.clone());
+            self.seat.controller.keys_changed();
         }
         if old.hotkeys != new.hotkeys {
             self.hotkeys = HotkeyWatcher::new(new.bindings());

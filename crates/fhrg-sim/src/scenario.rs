@@ -17,9 +17,12 @@ pub enum Incident {
     Rewind { at: f32, speed: f32, gear: u8 },
     /// The alt-tab case: requests are produced but never reach the game.
     KeysLost { at: f32, lasting: f32 },
+    /// The game hangs: no packets, and key presses wait until it goes on.
+    Freeze { at: f32, lasting: f32 },
 }
 
-pub(crate) type Driver = Box<dyn FnMut(&Body, f32) -> Pedals>;
+/// Sees the car and the time step.
+pub type Driver = Box<dyn FnMut(&Body, f32) -> Pedals>;
 
 pub struct Scenario {
     pub id: &'static str,

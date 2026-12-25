@@ -108,7 +108,7 @@ fn does_not_hunt() {
         for s in scenario::scenarios() {
             let id = s.id;
             let m = simulate(v, s, Game::default(), Config::default(), known.clone()).metrics;
-            assert_eq!(m.complaint(), None, "{} {id}: {m:?}", v.id);
+            assert_eq!(m.complaint(id), None, "{} {id}: {m:?}", v.id);
         }
     });
 }
@@ -183,6 +183,18 @@ fn climbs_without_losing_speed() {
             (1..=100).map(|i| target * i as f32 / 100.0).filter(|s| holds(*s)).fold(0.0, f32::max);
         let reached = o.samples.last().expect("samples").speed;
         assert!(reached > 0.88 * possible, "{}: {reached:.1} of {possible:.1} m/s", v.id);
+    });
+}
+
+/// On a steady climb the first downshifts are needed; after that, peace.
+#[test]
+fn climbing_is_quiet() {
+    each_car(|v| {
+        for learned in [false, true] {
+            let o = drive(v, "climb", Game::default(), Config::default(), learned);
+            let late = o.shifts.iter().filter(|s| s.time > 35.0).count();
+            assert!(late <= 1, "{} learned={learned}: {late} late shifts", v.id);
+        }
     });
 }
 

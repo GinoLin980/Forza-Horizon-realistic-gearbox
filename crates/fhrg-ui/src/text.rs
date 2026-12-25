@@ -676,8 +676,8 @@ impl Lang {
                 ("遊戲對換檔沒有反應", "請在難度設定中將變速箱設為「手動」，並核對換檔按鍵。"),
             ),
             K::ShiftsSwapped => p(
-                ("Up and down are swapped", "The game shifts the other way. Swap the two keys here."),
-                ("升檔與降檔相反", "遊戲的換檔方向相反，請在此處對調兩個按鍵。"),
+                ("Up and down are swapped", "The game shifts the other way. Nothing is shifted until you swap the two keys here."),
+                ("升檔與降檔相反", "遊戲的換檔方向相反。請在此處對調兩個按鍵，在此之前不會換檔。"),
             ),
             K::VJoyHasForceFeedback => p(
                 ("vJoy claims to have force feedback", "The game may send its effects there instead of to your wheel. Switch all effects off in Configure vJoy."),

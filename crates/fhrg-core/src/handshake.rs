@@ -51,6 +51,11 @@ pub(crate) struct Handshake {
     ever_confirmed: bool,
     latency: LowPass,
     fault: Option<Fault>,
+    /// Times the gear went the wrong way before any request had worked.
+    contradictions: u8,
+    /// Every further request would do the opposite. Lifted when the keys change
+    /// or the player has been in a menu.
+    halted: bool,
 }
 
 /// Longest silence before a request counts as lost. The slowest gearbox in
@@ -76,6 +81,8 @@ impl Default for Handshake {
             ever_confirmed: false,
             latency: LowPass::default(),
             fault: None,
+            contradictions: 0,
+            halted: false,
         }
     }
 }
@@ -91,6 +98,9 @@ impl Handshake {
         }
         let Some(before) = self.gear.replace(gear) else {
             self.changed_at = now;
+            // After an interruption: still in the gear the request came from, so
+            // it may yet be carried out.
+            self.pending = self.pending.filter(|p| p.from == gear);
             return None;
         };
         if gear == before {
@@ -98,6 +108,8 @@ impl Handshake {
         }
 
         self.changed_at = now;
+        // Whatever failed, failed in the previous gear.
+        self.retry_at = f64::NEG_INFINITY;
         let up = gear > before;
         let request =
             self.pending.take().or_else(|| self.late.take().filter(|p| now - p.sent < LATE));
@@ -107,6 +119,9 @@ impl Handshake {
         if p.up != up || gear == GEAR_REVERSE {
             if p.up != up && !self.ever_confirmed {
                 self.fault = Some(Fault::Swapped);
+                // Once may be the driver shifting at the same moment.
+                self.contradictions = self.contradictions.saturating_add(1);
+                self.halted = gear == GEAR_REVERSE || self.contradictions > 1;
             }
             return Some(Event::ByDriver { from: before, to: gear });
         }
@@ -144,7 +159,7 @@ impl Handshake {
 
     /// Whether a request may be sent now.
     pub fn is_ready(&self, up: bool, now: f64) -> bool {
-        self.pending.is_none() && (now >= self.retry_at || up != self.failed_up)
+        !self.halted && self.pending.is_none() && (now >= self.retry_at || up != self.failed_up)
     }
 
     pub fn is_pending(&self) -> bool {
@@ -171,6 +186,14 @@ impl Handshake {
         Some(self.latency.get()).filter(|l| *l > 0.0)
     }
 
+    /// The request was refused for a good reason: that was the last gear.
+    pub fn forgive(&mut self) {
+        self.misses = 0;
+        if self.fault == Some(Fault::NoResponse) {
+            self.fault = None;
+        }
+    }
+
     pub fn has_worked(&self) -> bool {
         self.ever_confirmed
     }
@@ -179,11 +202,20 @@ impl Handshake {
         self.fault
     }
 
+    /// The stream stopped for `gap` seconds. The game may have been stuck as
+    /// well, with the key press still waiting in its queue.
+    pub fn interrupted(&mut self, gap: f64) {
+        let pending = self.pending.map(|p| Pending { sent: p.sent + gap, ..p });
+        self.abandon();
+        self.pending = pending;
+    }
+
     /// After a pause, rewind or car change nothing in flight means anything.
     pub fn abandon(&mut self) {
         self.pending = None;
         self.late = None;
         self.gear = None;
+        self.halted = false;
         self.retry_at = f64::NEG_INFINITY;
         self.misses = 0;
     }

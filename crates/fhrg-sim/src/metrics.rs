@@ -28,6 +28,7 @@ pub struct Metrics {
     pub distance: f32,
     pub top_speed: f32,
     pub stopped_in_gear: Option<u8>,
+    touched: f32,
     limiter: f32,
     lug: f32,
     top: u8,
@@ -40,15 +41,17 @@ impl Metrics {
         Self { limiter: v.limiter, lug, top: v.top(), ..Self::default() }
     }
 
-    /// What no car may do in any situation, if it did.
-    pub fn complaint(&self) -> Option<&'static str> {
+    /// What no car may do in `scenario`, if it did.
+    pub fn complaint(&self, scenario: &str) -> Option<&'static str> {
+        // On snow the wheels spin at the limiter in any gear low enough to move.
+        let on_limiter = if scenario == "ice" { 7.0 } else { 4.0 };
         if self.reversed > 0 {
             Some("reverse")
         } else if self.over_revs > 0 {
             Some("over the limiter")
         } else if self.hunting > 2 {
             Some("hunting")
-        } else if self.limiter_time >= 4.0 {
+        } else if self.limiter_time >= on_limiter {
             Some("stuck at the limiter")
         } else if self.lugging_time >= 1.5 {
             Some("lugging")
@@ -63,7 +66,9 @@ impl Metrics {
         if b.gear() == GEAR_REVERSE || b.is_shifting() || b.env.airborne {
             return;
         }
-        if b.gear() < self.top && b.rpm() > self.limiter * 0.992 && b.env.throttle > 0.2 {
+        // The revs bounce; between two cuts the engine is still on the limiter.
+        self.touched = if b.rpm() > self.limiter * 0.992 { 0.08 } else { self.touched - dt };
+        if b.gear() < self.top && self.touched > 0.0 && b.env.throttle > 0.2 {
             self.limiter_time += dt;
         }
         // Pulling away in the launch gear is allowed to be slow.

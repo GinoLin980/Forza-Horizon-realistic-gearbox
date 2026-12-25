@@ -155,10 +155,12 @@ impl GearRatios {
     }
 
     /// Call when `gear` was actually engaged: it disproves a lower `top`.
-    pub fn saw_gear(&mut self, gear: u8) {
-        if self.top.is_some_and(|t| gear > t) {
+    pub fn saw_gear(&mut self, gear: u8) -> bool {
+        let wrong = self.top.is_some_and(|t| gear > t);
+        if wrong {
             self.top = None;
         }
+        wrong
     }
 
     pub fn is_known(&self, gear: u8) -> bool {

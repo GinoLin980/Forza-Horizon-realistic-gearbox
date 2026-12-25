@@ -78,9 +78,9 @@ impl RoadLoad {
         self.theta[1] = self.theta[1].clamp(0.0, 20.0);
         self.theta[2] = self.theta[2].clamp(0.0, 60.0);
         self.seen += s.dt;
-        if x[0] < 1.0 {
+        if x[0] < 0.6 {
             self.seen_low += s.dt;
-        } else if x[0] > 2.0 {
+        } else if x[0] > 1.1 {
             self.seen_high += s.dt;
         }
     }

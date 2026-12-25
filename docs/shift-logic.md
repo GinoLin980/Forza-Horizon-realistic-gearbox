@@ -25,7 +25,7 @@ limiter or the car's name. So these are learned while driving:
 | Rolling radius | Road speed ÷ wheel speed without slip | A typical tyre |
 | Torque curve | Torque at full throttle, in 48 steps | A typical curve for the engine type |
 | Rev limiter | Where the engine stops revving | 88 % of the rev counter |
-| Number of gears | An upshift that has no effect, twice | 10 |
+| Number of gears | An upshift that has no effect, twice. Now and then it is tried again, in case the key press got lost | 10 |
 | Weight and drag | Least squares on force and acceleration, with the slope removed | 1.5 t |
 
 What was learned is stored per car, performance index, cylinder count and rev
@@ -66,10 +66,11 @@ The best gear is not always taken at once:
 | Cornering | The gear is held, except when braking or when power is badly needed |
 | Throttle closed after hard driving | No upshift for one to three seconds |
 | Braking | No upshift, downshifts one after another as the car slows |
-| Wheelspin | No upshift just because the wheels are fast, no downshift that adds spin |
-| In the air, handbrake | The gear is held |
-| Long descent, throttle closed, gaining speed | Downshifts for engine braking |
-| The driver shifted by hand | That gear is kept for a few seconds |
+| Wheelspin | No upshift just because the wheels are fast, unless the engine stays on the limiter. No downshift that adds spin |
+| In the air, handbrake | The gear is held. Parked with the handbrake on, it goes down to first |
+| Long descent, throttle closed, gaining speed | Downshifts for engine braking, and an upshift when the engine reaches the limiter |
+| The pedal is on its way down | No upshift, it would be taken back at once |
+| The driver shifted by hand | That gear is kept for a few seconds, or until the pedal is floored |
 | An upshift turned out to be a mistake | The next one has to offer more |
 
 ## Asking and answering
@@ -80,10 +81,12 @@ request can be under way. The next one waits for the answer or a timeout.
 This is what prevents the car from ending up in reverse. The old program sent
 the next downshift while the game still reported second gear, although the
 shift into first was already coming. A downshift from first gear is never sent.
+If the game hangs for a moment, the request stays open until it goes on.
 
 If nothing happens several times, or the gear changes the wrong way, the app
 says so: the shift keys are not bound, the transmission is not set to Manual,
-or the two keys are swapped.
+or the two keys are swapped. With swapped keys it stops shifting until they are
+changed, in the app or in the menu of the game.
 
 ## Engines and gearboxes
 
@@ -121,8 +124,8 @@ cargo run -p fhrg-sim -- replay drive.fhrec.gz  # a recording from the app
 ```
 
 `cargo test -p fhrg-sim` asserts the result for the whole fleet, from a
-one-litre city car to a loaded 36-tonne truck: never into reverse, never over the limiter through a
-downshift, no hunting, and acceleration close to that of a driver who knows the
+one-litre city car to a loaded 36-tonne truck: never into reverse, never over
+the limiter through a downshift, no hunting, and acceleration close to that of a driver who knows the
 ideal shift points. The simulator is a model, not the game. If a car behaves
 badly, record the drive on the Connection page and attach the file to an issue.
 
