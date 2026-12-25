@@ -19,7 +19,7 @@ pub enum Incident {
     KeysLost { at: f32, lasting: f32 },
 }
 
-type Driver = Box<dyn FnMut(&Body, f32) -> Pedals>;
+pub(crate) type Driver = Box<dyn FnMut(&Body, f32) -> Pedals>;
 
 pub struct Scenario {
     pub id: &'static str,
@@ -52,9 +52,8 @@ fn kmh(v: f32) -> f32 {
 /// A gear that puts the engine near the middle of its range at `speed`.
 fn rolling(v: &Vehicle, speed: f32) -> (f32, u8) {
     let middle = v.idle + 0.35 * (v.limiter - v.idle);
-    let gear = (1..=v.top())
-        .find(|g| v.rpm(*g, speed) < middle.max(v.idle * 1.3))
-        .unwrap_or(v.top());
+    let gear =
+        (1..=v.top()).find(|g| v.rpm(*g, speed) < middle.max(v.idle * 1.3)).unwrap_or(v.top());
     (speed, gear)
 }
 
@@ -85,11 +84,7 @@ impl Cruise {
             self.pedal = 0.0;
         }
         let brake = if error < -2.0 { (-error * 0.05).clamp(0.05, 0.35) } else { 0.0 };
-        Pedals {
-            throttle: if brake > 0.0 { 0.0 } else { self.pedal },
-            brake,
-            ..Pedals::default()
-        }
+        Pedals { throttle: if brake > 0.0 { 0.0 } else { self.pedal }, brake, ..Pedals::default() }
     }
 }
 
@@ -295,7 +290,8 @@ pub fn scenarios() -> Vec<Scenario> {
                 let limit = if v.is_truck() { 0.25 } else { 0.55 };
                 Box::new(move |car, _| {
                     let t = car.time as f32 % 9.0;
-                    let bend = ((t - 4.0) / 1.0).clamp(0.0, 1.0) * ((8.5 - t) / 1.0).clamp(0.0, 1.0);
+                    let bend =
+                        ((t - 4.0) / 1.0).clamp(0.0, 1.0) * ((8.5 - t) / 1.0).clamp(0.0, 1.0);
                     Pedals {
                         throttle: if (3.6..6.0).contains(&t) { 0.0 } else { 0.55 },
                         brake: if car.speed > 33.0 && t > 3.6 { 0.25 } else { 0.0 },
@@ -378,7 +374,11 @@ pub fn scenarios() -> Vec<Scenario> {
             driver: |_| {
                 Box::new(|car, _| {
                     let throttle = if car.time as f32 % 20.0 < 15.0 { 0.8 } else { 0.0 };
-                    Pedals { throttle, brake: 0.3 * f32::from(throttle == 0.0), ..Pedals::default() }
+                    Pedals {
+                        throttle,
+                        brake: 0.3 * f32::from(throttle == 0.0),
+                        ..Pedals::default()
+                    }
                 })
             },
             incidents: |v| {

@@ -203,15 +203,15 @@ impl Body {
         let coupled = self.wheel * ratio;
         if connected && (coupled >= idle * 1.02 || v.is_electric()) && self.synced(coupled) {
             let inertia = wheel_inertia + v.engine_inertia * ratio * ratio;
-            self.wheel +=
-                (self.torque * ratio * 0.9 - force * v.radius) / inertia * h;
+            self.wheel += (self.torque * ratio * 0.9 - force * v.radius) / inertia * h;
             self.engine = self.wheel * ratio;
         } else if connected {
             // Clutch slipping: launch, crawling, or blending after a change.
             let grab = v.torque_at((v.limiter * 0.5).max(v.idle)) * 1.6;
             let difference = self.engine - coupled;
             let demand = if coupled < idle && self.env.throttle < 0.02 { 0.0 } else { grab };
-            let clutch = demand * (difference / 6.0).clamp(-1.0, 1.0)
+            let clutch = demand
+                * (difference / 6.0).clamp(-1.0, 1.0)
                 * if coupled < idle { self.env.throttle.clamp(0.25, 1.0) } else { 1.0 };
             self.wheel += (clutch * ratio * 0.9 - force * v.radius) / wheel_inertia * h;
             self.engine += (self.torque - clutch) / v.engine_inertia.max(0.05) * h;
@@ -235,11 +235,8 @@ impl Body {
         } else {
             (self.env.brake * 0.9 + self.env.handbrake * 0.3) * load * v.grip * self.env.grip
         };
-        let rolling = if self.env.airborne {
-            0.0
-        } else {
-            (v.rolling + self.env.soft_ground) * load
-        };
+        let rolling =
+            if self.env.airborne { 0.0 } else { (v.rolling + self.env.soft_ground) * load };
         let slope = if self.env.airborne { 0.0 } else { v.mass * G * self.env.grade };
         let drag = v.drag * self.speed * self.speed;
         let mut net = force - drag - slope;

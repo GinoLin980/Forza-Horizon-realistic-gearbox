@@ -181,7 +181,8 @@ impl GearRatios {
         }
         let below = (0..i).rev().find(|j| self.entries[*j].seen > 0.0);
         let above = (i + 1..MAX_GEARS).find(|j| self.entries[*j].seen > 0.0);
-        let steps = |from: usize, to: usize| -> f32 { self.default_steps[from..to].iter().product() };
+        let steps =
+            |from: usize, to: usize| -> f32 { self.default_steps[from..to].iter().product() };
         match (below, above) {
             (Some(a), Some(b)) => {
                 // Distribute the measured span like the default progression.

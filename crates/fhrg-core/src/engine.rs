@@ -232,7 +232,8 @@ impl EngineMap {
         w.peak = w.peak.max(s.rpm);
         w.was_cut = cut;
 
-        let (low, high) = w.peaks.iter().fold((f32::MAX, 0.0_f32), |(l, h), p| (l.min(*p), h.max(*p)));
+        let (low, high) =
+            w.peaks.iter().fold((f32::MAX, 0.0_f32), |(l, h), p| (l.min(*p), h.max(*p)));
         let bouncing = w.seen >= 3 && high < low * 1.008;
         // Some cars hold the revs instead of bouncing.
         let held = w.cut > 0.5 && s.rpm_rate.abs() < 0.05 * self.max;

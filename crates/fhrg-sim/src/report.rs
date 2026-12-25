@@ -43,7 +43,8 @@ pub fn shift_line(s: &Shift) -> String {
     )
 }
 
-pub const MATRIX_HEADER: &str = "car        scenario      up down hunt  rev over  limiter  lugging corner lost";
+pub const MATRIX_HEADER: &str =
+    "car        scenario      up down hunt  rev over  limiter  lugging corner lost";
 
 pub fn matrix_row(car: &str, scenario: &str, o: &Outcome) -> String {
     let m = &o.metrics;

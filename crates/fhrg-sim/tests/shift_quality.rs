@@ -60,7 +60,8 @@ fn safe_at_144_fps_without_neutral() {
 
 #[test]
 fn safe_with_a_sluggish_game() {
-    for (delay, rate, show_neutral) in [(0.15, 60.0, true), (0.35, 30.0, false), (0.6, 60.0, false)] {
+    for (delay, rate, show_neutral) in [(0.15, 60.0, true), (0.35, 30.0, false), (0.6, 60.0, false)]
+    {
         let game = Game {
             input_delay: delay,
             telemetry_delay: 0.06,
@@ -157,7 +158,12 @@ fn kickdown_finds_the_power() {
             .map(|rpm| v.power_at(rpm))
             .fold(0.0, f32::max);
         let now = v.power_at(s.rpm.max(v.idle));
-        assert!(now > 0.8 * best || s.gear == 11, "{}: {now:.0} of {best:.0} W in {}", v.id, s.gear);
+        assert!(
+            now > 0.8 * best || s.gear == 11,
+            "{}: {now:.0} of {best:.0} W in {}",
+            v.id,
+            s.gear
+        );
     });
 }
 
@@ -175,10 +181,8 @@ fn climbs_without_losing_speed() {
                 rpm < v.limiter * 0.95 && 0.85 * v.power_at(rpm) > need * speed
             })
         };
-        let possible = (1..=100)
-            .map(|i| target * i as f32 / 100.0)
-            .filter(|s| holds(*s))
-            .fold(0.0, f32::max);
+        let possible =
+            (1..=100).map(|i| target * i as f32 / 100.0).filter(|s| holds(*s)).fold(0.0, f32::max);
         let reached = o.samples.last().expect("samples").speed;
         assert!(reached > 0.88 * possible, "{}: {reached:.1} of {possible:.1} m/s", v.id);
     });

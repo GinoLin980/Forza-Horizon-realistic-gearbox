@@ -115,11 +115,7 @@ impl SignalFilter {
             handbrake: f.handbrake,
             lateral_g: self.lateral.update(f.acceleration[0].abs() / 9.81, dt, 0.15),
             grade: self.grade.update(grade, dt, 0.6),
-            drive_slip: self.slip.update(
-                f.tire_slip_ratio.driven_max_abs(f.drivetrain),
-                dt,
-                0.04,
-            ),
+            drive_slip: self.slip.update(f.tire_slip_ratio.driven_max_abs(f.drivetrain), dt, 0.04),
             airborne: self.airborne_for > 0.04,
             boost: f.boost,
         }

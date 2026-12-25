@@ -18,7 +18,9 @@ pub struct CarProfile {
 /// Identifies a car *in a certain state of tune*: an engine swap changes
 /// cylinders or rev range and therefore gets its own profile. Changes the key
 /// does not see, such as gearing, are noticed and re-learned while driving.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+)]
 pub struct CarKey {
     pub ordinal: i32,
     pub performance_index: i32,

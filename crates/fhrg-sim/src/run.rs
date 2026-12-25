@@ -3,7 +3,7 @@
 
 use crate::fleet::Vehicle;
 use crate::metrics::Metrics;
-use crate::scenario::{Incident, Scenario};
+use crate::scenario::{Driver, Incident, Scenario};
 use crate::vehicle::Body;
 use fhrg_core::{CarProfile, Config, Controller, Reason, Request};
 use fhrg_telemetry::{Frame, GEAR_REVERSE};
@@ -108,7 +108,7 @@ const TICK: f32 = 0.002;
 pub struct Simulation {
     pub body: Body,
     scenario: Scenario,
-    driver: Box<dyn FnMut(&Body, f32) -> crate::vehicle::Environment>,
+    driver: Driver,
     incidents: Vec<Incident>,
     game: Game,
     rng: Rng,
@@ -258,11 +258,7 @@ pub fn simulate(
                 from: gear,
                 to,
                 speed: sim.body.speed,
-                rpm_after: if to == GEAR_REVERSE {
-                    0.0
-                } else {
-                    vehicle.rpm(to, sim.body.speed)
-                },
+                rpm_after: if to == GEAR_REVERSE { 0.0 } else { vehicle.rpm(to, sim.body.speed) },
                 throttle: env.throttle,
                 brake: env.brake,
                 lateral_g: env.lateral_g,
@@ -332,7 +328,10 @@ pub fn familiarise(vehicle: &Vehicle, game: Game, cfg: Config) -> Option<CarProf
 pub fn perfect_launch(vehicle: &Vehicle, duration: f32) -> f32 {
     // With spinning wheels it is not obvious whether to shift by the engine or
     // by road speed, so try both.
-    [0.0, 0.5, 0.98].map(|grip| launch_by_hand(vehicle, duration, grip)).into_iter().fold(0.0, f32::max)
+    [0.0, 0.5, 0.98]
+        .map(|grip| launch_by_hand(vehicle, duration, grip))
+        .into_iter()
+        .fold(0.0, f32::max)
 }
 
 /// `grip`: share of the shift rpm the road speed must correspond to.

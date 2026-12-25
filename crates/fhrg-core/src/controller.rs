@@ -194,7 +194,14 @@ impl Controller {
     /// The shift points currently in force. Costs a few milliseconds, so ask
     /// for it when it is about to be shown, not on every frame.
     pub fn shift_map(&self, rows: usize) -> ShiftMap {
-        planner::shift_map(&self.engine, &self.ratios, &self.behaviour, self.driver.sport(), rows)
+        planner::shift_map(
+            &self.engine,
+            &self.ratios,
+            &self.behaviour,
+            self.driver.sport(),
+            self.radius(),
+            rows,
+        )
     }
 
     /// Hands over profiles learned in earlier sessions.
@@ -212,6 +219,16 @@ impl Controller {
             return None;
         }
         Some(CarProfile { key, ratios, top_gear, radius, curve, limiter })
+    }
+
+    /// Everything learned so far, for saving.
+    pub fn profiles(&self) -> Vec<CarProfile> {
+        let current = self.current_profile();
+        let is_current = |p: &&CarProfile| current.as_ref().is_some_and(|c| c.key == p.key);
+        let mut all: Vec<_> = self.garage.values().filter(|p| !is_current(p)).cloned().collect();
+        all.extend(current);
+        all.sort_by_key(|p| p.key);
+        all
     }
 
     /// Forgets everything about the current car.
@@ -393,7 +410,7 @@ impl Controller {
     }
 
     /// Rolling radius of the driven wheels, a typical one until it is measured.
-    fn radius(&self) -> f32 {
+    pub fn radius(&self) -> f32 {
         let typical = if self.engine.kind() == EngineKind::HeavyDiesel { 0.5 } else { 0.33 };
         self.ratios.radius().unwrap_or(typical)
     }
@@ -477,9 +494,7 @@ impl Controller {
                 return Some(Reason::WheelSlip);
             }
             // Locked wheels under braking.
-            if s.brake > 0.2 && s.wheel_speed * self.radius() < s.speed * 0.5
-                && s.speed > 5.0
-            {
+            if s.brake > 0.2 && s.wheel_speed * self.radius() < s.speed * 0.5 && s.speed > 5.0 {
                 return Some(Reason::WheelSlip);
             }
         }

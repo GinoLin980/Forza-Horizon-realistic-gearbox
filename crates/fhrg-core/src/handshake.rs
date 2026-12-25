@@ -99,10 +99,8 @@ impl Handshake {
 
         self.changed_at = now;
         let up = gear > before;
-        let request = self
-            .pending
-            .take()
-            .or_else(|| self.late.take().filter(|p| now - p.sent < LATE));
+        let request =
+            self.pending.take().or_else(|| self.late.take().filter(|p| now - p.sent < LATE));
         let Some(p) = request else {
             return Some(Event::ByDriver { from: before, to: gear });
         };

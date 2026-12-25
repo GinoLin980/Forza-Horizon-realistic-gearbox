@@ -1,5 +1,6 @@
 [package]
 name = "fhrg-runtime"
+description = "Connects telemetry, shift logic and the operating system; knows nothing about the user interface"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -9,3 +10,14 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+fhrg-core.workspace = true
+fhrg-platform.workspace = true
+fhrg-sim.workspace = true
+fhrg-telemetry.workspace = true
+semver = "1"
+serde.workspace = true
+serde_json.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Uses the TLS and the certificates of Windows, so nothing has to be compiled.
+ureq = { version = "3.6", default-features = false, features = ["native-tls"] }

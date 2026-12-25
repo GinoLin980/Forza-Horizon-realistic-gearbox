@@ -139,14 +139,23 @@ fn run(car: &str, id: &str, o: &Options) -> Result<()> {
         println!("{}", report::shift_line(s));
     }
     println!("\n{}\n{}", report::MATRIX_HEADER, report::matrix_row(v.id, id, &out));
-    println!("distance {:.0} m, top speed {:.0} km/h", out.metrics.distance, out.metrics.top_speed * 3.6);
+    println!(
+        "distance {:.0} m, top speed {:.0} km/h",
+        out.metrics.distance,
+        out.metrics.top_speed * 3.6
+    );
     if id == "launch" {
         let best = perfect_launch(&v, duration);
         println!("{:.1} % of a perfectly shifted run", 100.0 * out.metrics.distance / best);
     }
     if let Some(p) = &out.profile {
-        println!("learned: limiter {:?} (real {}), top gear {:?} (real {})",
-            p.limiter, v.limiter, p.top_gear, v.top());
+        println!(
+            "learned: limiter {:?} (real {}), top gear {:?} (real {})",
+            p.limiter,
+            v.limiter,
+            p.top_gear,
+            v.top()
+        );
     }
     if let Some(path) = &o.csv {
         std::fs::write(path, report::csv(&out.samples))?;
@@ -236,7 +245,12 @@ fn replay(file: &str, o: &Options) -> Result<()> {
         let request = controller.step(&f, now);
         let s = *controller.status();
         if f.is_race_on && gear != Some(f.gear) {
-            println!("{now:8.2} s  gear {}  {:5.1} km/h  {:5.0} rpm", f.gear, f.speed * 3.6, f.engine_rpm);
+            println!(
+                "{now:8.2} s  gear {}  {:5.1} km/h  {:5.0} rpm",
+                f.gear,
+                f.speed * 3.6,
+                f.engine_rpm
+            );
             gear = Some(f.gear);
         }
         if let Some(r) = request {
@@ -271,8 +285,12 @@ fn replay(file: &str, o: &Options) -> Result<()> {
     }
     println!("\nLearned");
     let (engine, ratios) = (controller.engine(), controller.ratios());
-    println!("  engine   {:?}, limiter {:.0} rpm{}", engine.kind(), engine.limit(),
-        if engine.limit_known() { "" } else { " (guess)" });
+    println!(
+        "  engine   {:?}, limiter {:.0} rpm{}",
+        engine.kind(),
+        engine.limit(),
+        if engine.limit_known() { "" } else { " (guess)" }
+    );
     for g in 1..=10 {
         if ratios.is_known(g)
             && let Some(k) = ratios.ratio(g)

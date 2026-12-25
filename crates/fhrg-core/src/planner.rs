@@ -142,8 +142,7 @@ pub(crate) fn plan(s: &Situation, e: &EngineMap, r: &GearRatios, b: &Behaviour) 
         let i = usize::from(g - 1);
         let Some(k) = r.ratio(g) else { continue };
         let rpm = (k * wheel).max(e.idle());
-        out.estimates[i] =
-            GearEstimate { rpm, power: e.power(rpm) / peak, cost: f32::INFINITY };
+        out.estimates[i] = GearEstimate { rpm, power: e.power(rpm) / peak, cost: f32::INFINITY };
         if g < lowest || g > highest {
             continue;
         }
@@ -185,7 +184,9 @@ pub(crate) fn plan(s: &Situation, e: &EngineMap, r: &GearRatios, b: &Behaviour) 
     let rev_target = {
         let mood = b.rev_calm + (b.rev_sport - b.rev_calm) * s.sport * (0.35 + 0.65 * full);
         let braking = b.rev_calm
-            + (b.rev_brake - b.rev_calm).max(0.0) * (s.brake * 1.3).min(1.0) * (0.35 + 0.65 * s.sport);
+            + (b.rev_brake - b.rev_calm).max(0.0)
+                * (s.brake * 1.3).min(1.0)
+                * (0.35 + 0.65 * s.sport);
         let base = if s.brake > 0.03 { braking } else { mood };
         (base.max(b.lug * 1.08)).max(s.descent * 0.55)
     };
@@ -324,12 +325,12 @@ pub(crate) fn shift_map(
     r: &GearRatios,
     b: &Behaviour,
     sport: f32,
+    radius: f32,
     rows: usize,
 ) -> ShiftMap {
-    let Some(radius) = r.radius() else { return ShiftMap::default() };
-    let gears = r.top().unwrap_or_else(|| {
-        (1..=MAX_GEARS as u8).rev().find(|g| r.is_known(*g)).unwrap_or(0)
-    });
+    let gears = r
+        .top()
+        .unwrap_or_else(|| (1..=MAX_GEARS as u8).rev().find(|g| r.is_known(*g)).unwrap_or(0));
     let mut map = ShiftMap { rows: Vec::with_capacity(rows), gears };
     if gears < 2 {
         return map;
@@ -395,10 +396,25 @@ mod tests {
         let r = |v: &[f32]| v.iter().map(|g| g * hz).collect::<Vec<_>>();
         vec![
             car(EngineKind::Turbo, 750.0, 6500.0, &r(&[15.0, 9.4, 6.3, 5.0, 3.9, 3.0, 2.5, 1.95])),
-            car(EngineKind::NaturallyAspirated, 900.0, 9000.0, &r(&[14.0, 9.5, 7.2, 5.8, 4.8, 4.0, 3.4])),
+            car(
+                EngineKind::NaturallyAspirated,
+                900.0,
+                9000.0,
+                &r(&[14.0, 9.5, 7.2, 5.8, 4.8, 4.0, 3.4]),
+            ),
             car(EngineKind::LowRev, 700.0, 5200.0, &r(&[9.5, 5.6, 3.7])),
-            car(EngineKind::HeavyDiesel, 600.0, 2500.0, &r(&[26.0, 18.0, 13.0, 9.6, 7.1, 5.4, 4.2, 3.3])),
-            car(EngineKind::NaturallyAspirated, 1500.0, 12000.0, &r(&[17.0, 13.0, 10.5, 8.8, 7.6, 6.6])),
+            car(
+                EngineKind::HeavyDiesel,
+                600.0,
+                2500.0,
+                &r(&[26.0, 18.0, 13.0, 9.6, 7.1, 5.4, 4.2, 3.3]),
+            ),
+            car(
+                EngineKind::NaturallyAspirated,
+                1500.0,
+                12000.0,
+                &r(&[17.0, 13.0, 10.5, 8.8, 7.6, 6.6]),
+            ),
         ]
     }
 
@@ -413,7 +429,7 @@ mod tests {
                         pedal: d as f32 / 10.0,
                         traction: 1.0,
                         sport,
-                            ..Situation::default()
+                        ..Situation::default()
                     })
                 })
             })
@@ -461,7 +477,14 @@ mod tests {
                 let k = c.ratios.ratio(g).unwrap();
                 let k2 = c.ratios.ratio(g + 1).unwrap();
                 let shift = (0..4000).map(|i| i as f32 * 0.1).find(|w| {
-                    let s = Situation { gear: g, wheel_speed: *w, pedal: 1.0, traction: 1.0, sport: 1.0, ..Situation::default() };
+                    let s = Situation {
+                        gear: g,
+                        wheel_speed: *w,
+                        pedal: 1.0,
+                        traction: 1.0,
+                        sport: 1.0,
+                        ..Situation::default()
+                    };
                     plan(&s, &c.engine, &c.ratios, &b).gear > g
                 });
                 let w = shift.expect("must shift up eventually");
@@ -478,8 +501,9 @@ mod tests {
     #[test]
     fn upshift_speed_rises_with_the_pedal() {
         for c in fleet() {
-            let b = Behaviour::new(&Config::default(), GearboxKind::TorqueConverter, c.engine.kind());
-            let map = shift_map(&c.engine, &c.ratios, &b, 0.0, 10);
+            let b =
+                Behaviour::new(&Config::default(), GearboxKind::TorqueConverter, c.engine.kind());
+            let map = shift_map(&c.engine, &c.ratios, &b, 0.0, 0.33, 10);
             assert_eq!(map.gears, c.gears);
             for g in 0..usize::from(c.gears) - 1 {
                 let ups: Vec<_> = map.rows.iter().map(|r| r.up[g].expect("upshift")).collect();
@@ -496,7 +520,8 @@ mod tests {
     #[test]
     fn standstill_wants_the_launch_gear() {
         for c in fleet() {
-            let b = Behaviour::new(&Config::default(), GearboxKind::TorqueConverter, c.engine.kind());
+            let b =
+                Behaviour::new(&Config::default(), GearboxKind::TorqueConverter, c.engine.kind());
             for gear in 1..=c.gears {
                 let mut s = Situation { gear, coasting: true, ..Situation::default() };
                 for _ in 0..10 {

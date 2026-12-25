@@ -2,7 +2,7 @@ use crate::traits::GearboxKind;
 use serde::{Deserialize, Serialize};
 
 /// What the driver selected on the console.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DriveMode {
     #[default]
