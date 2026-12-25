@@ -1,0 +1,31 @@
+name: Release
+
+# Push a tag like v3.0.0-beta.1. The release is a draft until someone publishes it.
+on:
+  push:
+    tags: ["v3.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked
+      - run: cargo build --locked --release -p fhrg-ui
+      - name: Create the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          .github/package.sh "$GITHUB_REF_NAME"
+          name="forza-gearbox-$GITHUB_REF_NAME-windows-x64"
+          case "$GITHUB_REF_NAME" in *-*) pre=--prerelease ;; *) pre= ;; esac
+          gh release create "$GITHUB_REF_NAME" --draft $pre --generate-notes \
+            "$name.zip" "$name.zip.sha256"

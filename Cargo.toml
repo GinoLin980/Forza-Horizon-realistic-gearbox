@@ -1,0 +1,47 @@
+[workspace]
+resolver = "2"
+members = ["crates/*"]
+# The UI pulls in GPUI, which is heavy. Plain `cargo test` / `cargo run` only
+# touch the logic crates; build the app with `-p fhrg-ui`.
+default-members = [
+    "crates/fhrg-telemetry",
+    "crates/fhrg-core",
+    "crates/fhrg-sim",
+    "crates/fhrg-platform",
+    "crates/fhrg-runtime",
+]
+
+[workspace.package]
+version = "3.0.0-beta.1"
+edition = "2024"
+license = "GPL-3.0-only"
+repository = "https://github.com/GinoLin980/Forza-Horizon-realistic-gearbox"
+
+[workspace.dependencies]
+fhrg-telemetry = { path = "crates/fhrg-telemetry" }
+fhrg-core = { path = "crates/fhrg-core" }
+fhrg-sim = { path = "crates/fhrg-sim" }
+fhrg-platform = { path = "crates/fhrg-platform" }
+fhrg-runtime = { path = "crates/fhrg-runtime" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "warn"
+
+# The bench simulates hours of driving; unoptimised it would take minutes.
+[profile.dev.package.fhrg-sim]
+opt-level = 3
+[profile.dev.package.fhrg-core]
+opt-level = 3
+[profile.dev.package.fhrg-telemetry]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = "symbols"
+panic = "unwind"

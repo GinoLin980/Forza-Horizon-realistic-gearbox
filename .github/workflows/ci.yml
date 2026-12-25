@@ -1,0 +1,92 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  logic:
+    name: Shift logic and platform (Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component clippy,rustfmt && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - name: Every car in every situation
+        run: cargo run --locked -p fhrg-sim -- matrix
+
+  ui:
+    name: Window (Linux, software rendering)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component clippy && rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Install what GPUI needs
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig-dev libxcb1-dev libx11-xcb-dev mesa-vulkan-drivers \
+            fonts-noto-cjk pkg-config clang
+          ls /usr/share/vulkan/icd.d
+      - run: cargo clippy --locked -p fhrg-ui --all-targets -- -D warnings
+      - run: cargo test --locked -p fhrg-ui
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pages
+          path: target/tmp/*.png
+          if-no-files-found: ignore
+
+  windows:
+    name: App (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component clippy; rustup default stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo test --locked --no-fail-fast
+      - run: cargo build --locked --release -p fhrg-ui
+        if: ${{ !cancelled() }}
+      - name: Start it and take a picture
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: ./.github/smoke-test.ps1 target/release/forza-gearbox.exe smoke
+      - name: Pack it like a release
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"\r\?$/\1/p' Cargo.toml | head -1)
+          .github/package.sh "v$version"
+          sha256sum -c forza-gearbox-*.zip.sha256
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: smoke-test
+          path: smoke
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v7
+        with:
+          name: forza-gearbox-windows-x64
+          path: |
+            forza-gearbox-*/
