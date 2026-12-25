@@ -200,7 +200,10 @@ impl Seat {
 
     /// Recomputes what is too expensive for every frame.
     fn draw(&mut self, now: f64) {
-        if self.car.is_none() || now - self.drawn_at < 1.0 {
+        // A gear used for the first time should not have to wait.
+        let missing = usize::from(self.controller.status().gear) > self.gears.len();
+        let wait = if missing { 0.2 } else { 1.0 };
+        if self.car.is_none() || now - self.drawn_at < wait {
             return;
         }
         self.drawn_at = now;
@@ -209,7 +212,8 @@ impl Seat {
         let radius = c.radius();
         let known = c.ratios();
         self.gears = Arc::new(
-            (1..=self.map.gears)
+            // The current gear belongs there, measured or not.
+            (1..=self.map.gears.max(c.status().gear))
                 .map_while(|g| {
                     let rpm_per_speed = known.ratio(g)? / radius;
                     Some(GearView { rpm_per_speed, known: known.is_known(g) })

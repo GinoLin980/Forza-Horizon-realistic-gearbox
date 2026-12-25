@@ -1,5 +1,6 @@
 [package]
 name = "fhrg-ui"
+description = "The window of the gearbox program, drawn with GPUI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,4 +9,28 @@ repository.workspace = true
 [lints]
 workspace = true
 
+[[bin]]
+name = "forza-gearbox"
+path = "src/main.rs"
+
 [dependencies]
+fhrg-runtime.workspace = true
+anyhow = "1"
+async-channel = "2"
+env_logger = { version = "0.11", default-features = false }
+gpui = { version = "=0.3.0", default-features = false, features = ["font-kit", "windows-manifest", "x11", "wayland"] }
+gpui_platform = { version = "=0.3.0", default-features = false, features = ["font-kit", "x11", "wayland"] }
+gpui-component = "=1.1.0"
+log = "0.4"
+sys-locale = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows = { version = "0.62", features = ["Win32_UI_WindowsAndMessaging"] }
+
+[dev-dependencies]
+gpui = { version = "=0.3.0", features = ["test-support"] }
+gpui_platform = { version = "=0.3.0", features = ["test-support"] }
+
+[build-dependencies]
+embed-resource = "3"

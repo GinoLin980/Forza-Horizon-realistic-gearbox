@@ -1,110 +1,143 @@
-# Realistic Gearbox for Forza Horizon 4/5
+# Realistic Gearbox for Forza Horizon
 
-## [Check Out the Website](https://ginolin980.github.io/Forza-Horizon-realistic-gearbox/)
-<a href="https://www.buymeacoffee.com/GinoLin980" target="_blank">
-    <img src="https://raw.githubusercontent.com/pachadotdev/buymeacoffee-badges/main/bmc-yellow.svg" alt="Buy Me a Coffee" style="width: 200px; height: auto;">
-</a>
+An automatic transmission that shifts like a real one, for Forza Horizon 4, 5 and
+6. It reads the game's telemetry, works out what every gear could deliver at this
+moment, and presses the shift buttons for you.
 
+[Website](https://ginolin980.github.io/Forza-Horizon-realistic-gearbox/) |
+[Downloads](https://github.com/GinoLin980/Forza-Horizon-realistic-gearbox/releases) |
+[Nexus Mods](https://www.nexusmods.com/forzahorizon5/mods/258/?tab=description) |
+[Discord](https://discord.com/invite/Ch9vdu4mT4) |
+[Video of an earlier version](https://youtu.be/d2Cw0pS0UbA)
 
-## Introduction
+![The Drive page during a simulated lap: the current gear, and the engine speed of every gear over road speed](docs/images/drive.png)
 
-This Python script enhances your driving experience in Forza Horizon 4/5 by simulating a realistic gearbox.
+> **Version 3 is a beta.** It is a complete rewrite in Rust. The shift logic is
+> tested against simulated cars, and the rest with automated tests, but it has not
+> been driven in the game with every car, wheel and gamepad. Please
+> [report](https://github.com/GinoLin980/Forza-Horizon-realistic-gearbox/issues)
+> what goes wrong.
 
-It's perfect for those who enjoy casual driving in the city and occasional quick accelerations for overtaking. Inspired by [a YouTube video](https://www.youtube.com/watch?v=w_d0utwbM1M&ab_channel=TitouanDupuy) on a realistic gearbox, this project aims to bring that experience to everyone.
+## What it does
 
-## Demonstration
+* **Shifts any car.** City cars, supercars, diesels, 36-tonne trucks, three gears
+  or ten, electric or not. There is nothing to set up per car: ratios, torque
+  curve and rev limiter are learned while you drive, and remembered.
+* **Follows your driving.** Early shifts when you cruise, kickdown when you floor
+  it, downshifts under braking, no gear change in the middle of a corner, engine
+  braking downhill.
+* **Normal, Sport, Eco and Manual**, switched with a key while driving. If you
+  shift by hand, it leaves you that gear for a while.
+* **Says why.** Every shift comes with its reason, and the charts show when the
+  next one is due.
+* **Finds connection problems** and repairs the common ones with one click.
+* **English and Traditional Chinese.**
 
-Check out the [Demonstration Video](https://youtu.be/d2Cw0pS0UbA) to see the gearbox in action!
+![The Shift points page: up and down shift lines over speed and throttle](docs/images/shift-points.png)
 
-## 😎Features
+## Getting started
 
-- **Shift like a REAL CAR**: Experience gear shifting just like you would in a real vehicle.
-- **Sports Mode**: Hold RPM when intensively driving.
-- **Drive Mode Selection**: Choose between Normal, Sports, Eco, or Manual modes.
-- **Forza Truck Simulator?**: Trucks are included!
+1. Download the app from the
+   [release page](https://github.com/GinoLin980/Forza-Horizon-realistic-gearbox/releases)
+   and start it. Version 3 needs 64-bit Windows 10 or 11.
+2. In the game, open *Settings*, then *HUD and gameplay*. At the very bottom:
+   * Data Out: `On`
+   * Data Out IP address: `127.0.0.1`
+   * Data Out IP port: `8000`
+3. In the difficulty settings, set the transmission to **Manual** (not *Manual with
+   clutch*).
+4. Shift up must be `E` and shift down `Q`, or change the keys in the app.
+5. Drive. The first acceleration teaches it the car.
 
-## Project Structure
+No telemetry? A Store version that refuses to connect? The app's *Connection* page
+tells you what is wrong, and [Troubleshooting](docs/troubleshooting.md) has the
+details.
+
+### Wheels and gamepads
+
+The game stops force feedback for a moment whenever a key is pressed, because it
+switches to the keyboard as its active device. Two **experimental** outputs are
+meant to avoid that: a virtual joystick for wheels and a virtual gamepad for Xbox
+pads. Both need extra drivers, see
+[Force feedback stops during a shift](docs/troubleshooting.md#force-feedback-stops-during-a-shift).
+
+### Try it without the game
+
+The *Simulator* page drives 16 different vehicles through 17 situations with the
+same logic and your settings. `forza-gearbox --demo` starts with a simulated drive.
+
+## How it works
+
+```text
+ game ──UDP──► fhrg-platform ──► fhrg-runtime ──► fhrg-ui
+               sockets, keys,     gearbox thread    GPUI window
+               diagnosis              │  ▲
+                                      ▼  │
+                                  fhrg-core          fhrg-sim
+                                  the shift logic ◄── cars, roads, test bench
 ```
-📦 
-├─ FHGearbox.exe
-├─ FHGearbox_MS_store.exe
-├─ Ping and Retroflect Utility.exe
-├─ README.md
-├─ reference_from_other_game
-└─ src
-   ├─ DATAOUT.py
-   ├─ FH_auto.py
-   ├─ FH_auto_classes.py #main file
-   ├─ GUI.py
-   ├─ buildEXE.bat
-   ├─ ping_tool.py
-   └─ utils
+
+| Crate | Purpose |
+|---|---|
+| `fhrg-telemetry` | Reads the Data Out packets, records and replays them |
+| `fhrg-core` | The shift logic. No clock, no sockets, no keys |
+| `fhrg-sim` | Simulated cars and roads to test it |
+| `fhrg-platform` | Windows: network, key presses, drivers, diagnosis |
+| `fhrg-runtime` | Runs all of it on its own threads. Knows nothing of a window |
+| `fhrg-ui` | The window. Receives snapshots, sends commands, decides nothing |
+
+[How the gearbox decides](docs/shift-logic.md) explains the logic and where the
+ideas come from.
+
+## Building
+
+You need [Rust](https://rustup.rs). On Windows also the Visual Studio build tools
+with the Windows SDK, which GPUI uses to compile its shaders.
+
+```sh
+cargo build --release -p fhrg-ui          # target/release/forza-gearbox.exe
+cargo test                                # the logic, on any system
+cargo run -p fhrg-sim -- matrix           # every car in every situation
+cargo run -p fhrg-ui -- --demo            # the window without the game
 ```
 
-## Installation     [![Github All Releases](https://img.shields.io/github/downloads/GinoLin980/Forza-Horizon-realistic-gearbox/total.svg)]()
+On Linux, GPUI needs the development packages of libxkbcommon, Wayland, XCB and
+fontconfig. The app runs there as a preview only, it cannot reach the game.
 
-### [Release Page](https://github.com/GinoLin980/Forza-Horizon-realistic-gearbox/releases)
+The Python version is kept in [`legacy`](legacy).
 
-- **Standard Users**: Simply download the `.exe` file and run it.
-- **Advanced Users**: Download the `.py` file and feel free to tweak the values in your editor.
+## Disclaimer
 
-### ‼️**If you installed Forza Horizon from Microsoft Store.**‼️
+This program does not touch the game's memory or files. It reads the telemetry the
+game offers and presses buttons. It may still violate the
+[Forza Code of Conduct](https://support.forzamotorsport.net/hc/en-us/articles/360035563914-Forza-Code-of-Conduct).
+In December 2026, Forza Horizon 6
+[began to end sessions and suspend players](https://forza.net/news/forza-horizon-6-anti-cheat-update)
+when it detects prohibited software. We know of no statement that allows or forbids
+programs that press buttons, or the drivers mentioned above. **Use it at your own
+risk.**
 
-**Download `FHGearbox_MS_store.exe` and `Ping.and.Retroflect.Utility.exe`.**
+It is not affiliated with Microsoft, Playground Games or Turn 10.
 
-## Setup Instructions
+## Support
 
-- **Requirements**: **A controller or wheel is necessary.**
-- **Open Game**: Open up Forza Horizon 4/5
-- **Settings**: Ensure gear changing is set to manual and that `Q` and `E` keys can `shift down and up`, respectively.
-- **Data Output**: Configure the HUD and gameplay data output as follows:
-  - Data Output: `ON`
-  - IP Address: `127.0.0.1`
-  - Port: `8000`
+Post an [issue](https://github.com/GinoLin980/Forza-Horizon-realistic-gearbox/issues),
+join the [Discord server](https://discord.com/invite/Ch9vdu4mT4), or
+[vote on the Forza forum](https://forums.forza.net/t/realistic-gearbox-in-forza-horizon/703463)
+for a gearbox like this in the game itself.
 
-#### For Microsoft Store Version
+<a href="https://www.buymeacoffee.com/GinoLin980"><img src="https://raw.githubusercontent.com/pachadotdev/buymeacoffee-badges/main/bmc-yellow.svg" alt="Buy me a coffee" width="200"></a>
 
-1. Run `Ping.and.Retroflect.Utility.exe` and choose a unused IP and ping it to check.(recommend IPs are list in-app)
-2. Unused IPs will be listed in the bottom. Choose one and click **Retroflect**.
-3. Open up game and set the UDP Data Out IP to `<WHAT YOU CHOSE TO RUN IN RETROFLECT>` and Data Out Port `8000`
-4. Open `FHGearbox_MS_store.exe` and have fun!
+## Thanks
 
-<img src="https://github.com/GinoLin980/Forza-Horizon-realistic-gearbox/blob/25d3143bfbc95b245c64a806873387541563770c/ping_tool_illustrated.png" width="450" />
+Earlier versions were built on these projects, and this one learned from them:
 
-## Tips
-If you want to run the game and this app or even Retroflect all at one click, you can check the [discussion here](https://github.com/GinoLin980/Forza-Horizon-realistic-gearbox/discussions/6#discussioncomment-11541512)
+* [Forza Horizon Data Out Python](https://github.com/nikidziuba/Forza_horizon_data_out_python)
+* [Assetto Corsa Real Automatic Gearbox](https://github.com/AnnoyingTechnology/assetto-corsa-real-automatic-gearbox)
+* [retroflect](https://github.com/twisteroidambassador/retroflect) and
+  [its fork](https://github.com/GinoLin980/retroflect)
+* [The video](https://www.youtube.com/watch?v=w_d0utwbM1M) that started it all
 
-## Forked From🤞
-
-This project builds upon the work from:
-
-- [Forza Horizon Data Out Python](https://github.com/nikidziuba/Forza_horizon_data_out_python)
-- [Assetto Corsa Real Automatic Gearbox](https://github.com/AnnoyingTechnology/assetto-corsa-real-automatic-gearbox)
-- [twisteroidambassador/retroflect](https://github.com/twisteroidambassador/retroflect)
-- [GinoLin980/retroflect](https://github.com/GinoLin980/retroflect)
-
-### Big thanks to these bros, I can't make this without them. 🫶
-
-## Future Goals
-
-- [X] When coasting in high rpm and then full accelerate, it will sometimes upshift first and then downshift(maybe because the code detects too quickly)
-- [X] Parameter fine tune(gas_threshold)
-- [ ] Add cruise control or pit limiter(I've tried and it's impossible to do without reaching the core of the game, GO [VOTE](https://forums.forza.net/t/realistic-gearbox-in-forza-horizon/703463) TO LET THEM SEE!!!!!!!!!)
-- [ ] Add adaptive to slope. Hold RPM and do not upshift when climbing.
-- [ ] Reinforcement Learning using velocity
-
-## ⚠️DISCLAIMER
-
-This mod might violate the [Forza Code of Conduct](https://support.forzamotorsport.net/hc/en-us/articles/360035563914-Forza-Code-of-Conduct), so take your own responsibility.
-
-**(they are bad at making the game better and they didn't reply my 3 emails and I'm not getting banned yet:) GO [VOTE](https://forums.forza.net/t/realistic-gearbox-in-forza-horizon/703463)**
-
-## Nexus Mod
-
-Find this project on [Nexus Mods.](https://www.nexusmods.com/forzahorizon5/mods/258/?tab=description)
-
-## 🤝Support
-
-### Encounter any issues? Post an [Issue](https://github.com/GinoLin980/Forza-Horizon-realistic-gearbox/issues) or join [my Discord server](https://discord.com/invite/Ch9vdu4mT4) to contribute to the development.
-
-### **[Vote on Forza Forum to let us drive towards the horizon](https://forums.forza.net/t/realistic-gearbox-in-forza-horizon/703463)**
+The app uses the [Barlow](https://github.com/jpt/barlow) typeface under the
+[SIL Open Font License](crates/fhrg-ui/assets/fonts/OFL.txt). The code is licensed under
+the [GPL 3.0](LICENSE).
