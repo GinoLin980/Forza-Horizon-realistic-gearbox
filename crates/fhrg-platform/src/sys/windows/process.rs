@@ -89,38 +89,38 @@ fn token(process: HANDLE) -> Result<Handle, u32> {
     Ok(Handle(token))
 }
 
-/// Room for any fixed-size answer and for a label with its SID.
+/// Room for a label with its SID.
 type TokenBuffer = [u64; 16];
 
-/// Fills `buf` in place. Some answers contain pointers into the buffer itself,
+/// Fills `out` in place. Some answers contain pointers into the buffer itself,
 /// so they are only good for as long as it stays where it is.
-fn token_info(token: &Handle, class: TOKEN_INFORMATION_CLASS, buf: &mut TokenBuffer) -> bool {
+fn token_info<T: Copy>(
+    token: &Handle,
+    class: TOKEN_INFORMATION_CLASS,
+    out: &mut T,
+) -> Result<(), u32> {
     let mut len = 0;
-    // SAFETY: the pointer and size describe `buf`, aligned to 8.
-    unsafe {
-        GetTokenInformation(
-            token.0,
-            class,
-            buf.as_mut_ptr().cast(),
-            size_of::<TokenBuffer>() as u32,
-            &mut len,
-        ) != 0
+    let size = size_of::<T>() as u32;
+    // SAFETY: the pointer and size describe `out`. The callers use plain
+    // numbers, for which every bit pattern is valid.
+    if unsafe { GetTokenInformation(token.0, class, (&raw mut *out).cast(), size, &mut len) } == 0 {
+        // SAFETY: reads a per-thread value.
+        return Err(unsafe { GetLastError() });
     }
+    Ok(())
 }
 
-/// For answers that are a single 32 bit number.
-fn token_number(token: &Handle, class: TOKEN_INFORMATION_CLASS) -> Option<u32> {
-    let mut buf = [0; 16];
-    // Windows is little-endian, so the number is the lower half.
-    token_info(token, class, &mut buf).then_some(buf[0] as u32)
+/// For answers that are a single 32 bit number. Windows may insist on a buffer
+/// of exactly that size, so a larger one will not do.
+fn token_number(token: &Handle, class: TOKEN_INFORMATION_CLASS) -> Result<u32, u32> {
+    let mut number = 0_u32;
+    token_info(token, class, &mut number).map(|()| number)
 }
 
 /// The integrity level: medium for ordinary programs, high for administrators.
 fn integrity(token: &Handle) -> Option<u32> {
-    let mut buf = [0; 16];
-    if !token_info(token, TokenIntegrityLevel, &mut buf) {
-        return None;
-    }
+    let mut buf: TokenBuffer = [0; 16];
+    token_info(token, TokenIntegrityLevel, &mut buf).ok()?;
     // SAFETY: on success the buffer starts with this structure.
     let label = unsafe { buf.as_ptr().cast::<TOKEN_MANDATORY_LABEL>().read() };
     let sid = label.Label.Sid;
@@ -139,10 +139,13 @@ pub(super) fn own_integrity() -> Option<u32> {
 }
 
 pub fn is_elevated() -> bool {
+    own_elevation().is_ok_and(|e| e != 0)
+}
+
+/// The answer is a `TOKEN_ELEVATION`, which holds nothing but one number.
+pub(super) fn own_elevation() -> Result<u32, u32> {
     // SAFETY: returns a constant pseudo handle.
-    let token = token(unsafe { GetCurrentProcess() });
-    // The answer is a TOKEN_ELEVATION, which holds nothing but one number.
-    token.ok().and_then(|t| token_number(&t, TokenElevation)).is_some_and(|e| e != 0)
+    token_number(&token(unsafe { GetCurrentProcess() })?, TokenElevation)
 }
 
 /// When a process has started, on the clock of `Instant`.
@@ -172,7 +175,7 @@ pub fn inspect(pid: u32) -> ProcessDetails {
         Ok(theirs) => {
             let levels = (integrity(&theirs), own_integrity());
             let above = matches!(levels, (Some(theirs), Some(ours)) if theirs > ours);
-            (token_number(&theirs, TokenIsAppContainer).map(|n| n != 0), above)
+            (token_number(&theirs, TokenIsAppContainer).ok().map(|n| n != 0), above)
         }
         Err(error) => {
             // A token we may not read belongs to somebody with more rights, or

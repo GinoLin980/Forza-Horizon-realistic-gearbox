@@ -66,9 +66,11 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component clippy; rustup default stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      - run: cargo test --locked
+      - run: cargo test --locked --no-fail-fast
       - run: cargo build --locked --release -p fhrg-ui
+        if: ${{ !cancelled() }}
       - name: Start it and take a picture
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: ./.github/smoke-test.ps1 target/release/forza-gearbox.exe smoke
       - uses: actions/upload-artifact@v7

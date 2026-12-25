@@ -37,7 +37,7 @@ fn the_integrity_level_is_one_that_exists() {
     let known = [0x1000, 0x2000, 0x2100, 0x3000, 0x4000];
     assert!(level.is_some_and(|l| known.contains(&l)), "{level:x?}");
     let is_high = level.is_some_and(|l| l >= 0x3000);
-    assert_eq!(process::is_elevated(), is_high);
+    assert_eq!(process::is_elevated(), is_high, "{level:x?}, {:?}", process::own_elevation());
 }
 
 #[test]
